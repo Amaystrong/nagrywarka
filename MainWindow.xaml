@@ -90,10 +90,10 @@
 
                     <Border Style="{StaticResource Card}">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Click="CheckUpdates_Click" Padding="12,6">
+                            <Button x:Name="UpdateButton" DockPanel.Dock="Right" Click="CheckUpdates_Click" Padding="12,6" MinWidth="170">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE895;" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,8,0"/>
-                                    <TextBlock Text="Sprawdź aktualizacje"/>
+                                    <TextBlock x:Name="UpdateButtonText" Text="Sprawdź aktualizacje"/>
                                 </StackPanel>
                             </Button>
                             <CheckBox x:Name="UpdatesBox" Click="Setting_Changed" VerticalAlignment="Center"

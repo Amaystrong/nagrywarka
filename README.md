@@ -29,7 +29,8 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
 2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj). Zaznaczenie można poprawiać
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
-3. **● Nagraj** (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
+3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
+   Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.

@@ -107,11 +107,8 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
-    private void ShowMessage(string text, string caption, MessageBoxImage image)
-    {
-        if (IsVisible) MessageBox.Show(this, text, caption, MessageBoxButton.OK, image);
-        else MessageBox.Show(text, caption, MessageBoxButton.OK, image);
-    }
+    private void ShowMessage(string text, string caption, DialogKind kind) =>
+        _ = DarkDialog.ShowAsync(IsVisible ? this : DarkDialog.ActiveOwner(), text, caption, kind);
 
     // ---------- nagrywanie ----------
 
@@ -126,7 +123,7 @@ public partial class MainWindow : Window
             if (!FFmpeg.Available)
             {
                 ShowMessage("Nie znaleziono ffmpeg.exe / ffprobe.exe.\nWrzuć je do folderu „ffmpeg” obok programu (albo dodaj do PATH).",
-                    "Nagrywarka", MessageBoxImage.Warning);
+                    "Nagrywarka", DialogKind.Warning);
                 UpdateStatus();
                 return;
             }
@@ -170,7 +167,7 @@ public partial class MainWindow : Window
                 CloseOverlays(ref border);
                 TempFiles.DeleteSession(session);
                 Restore(previousState, wasVisible);
-                ShowMessage(ex.Message, "Nagrywarka – błąd nagrywania", MessageBoxImage.Error);
+                ShowMessage(ex.Message, "Nagrywarka – błąd nagrywania", DialogKind.Error);
                 return;
             }
 
@@ -192,7 +189,7 @@ public partial class MainWindow : Window
                 CloseOverlays(ref border);
                 TempFiles.DeleteSession(session);
                 Restore(previousState, wasVisible);
-                ShowMessage(ex.Message, "Nagrywarka – błąd zapisu", MessageBoxImage.Error);
+                ShowMessage(ex.Message, "Nagrywarka – błąd zapisu", DialogKind.Error);
                 return;
             }
             CloseOverlays(ref border);
@@ -332,7 +329,17 @@ public partial class MainWindow : Window
         CustomLimitBox.Text = _settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
     }
 
-    private void CheckUpdates_Click(object sender, RoutedEventArgs e) => _ = Updater.CheckAsync(_settings, manual: true);
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateButton.IsEnabled = false;
+        UpdateButtonText.Text = "Sprawdzanie…";
+        try { await Updater.CheckAsync(_settings, manual: true); }
+        finally
+        {
+            UpdateButton.IsEnabled = true;
+            UpdateButtonText.Text = "Sprawdź aktualizacje";
+        }
+    }
 
     private void BrowseFolder_Click(object sender, RoutedEventArgs e)
     {

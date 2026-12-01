@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
@@ -35,18 +35,18 @@ public static class Updater
             }
             catch (Exception ex)
             {
-                if (manual) Show($"Nie udało się sprawdzić aktualizacji.\n\n{ex.Message}", MessageBoxImage.Warning);
+                if (manual) await Show($"Nie udało się sprawdzić aktualizacji.\n\n{ex.Message}", DialogKind.Warning);
                 return;
             }
 
             if (rel == null)
             {
-                if (manual) Show("Nie znaleziono żadnego wydania na GitHubie (albo repozytorium jest prywatne).", MessageBoxImage.Information);
+                if (manual) await Show("Nie znaleziono żadnego wydania na GitHubie.", DialogKind.Info);
                 return;
             }
             if (rel.Version <= Current)
             {
-                if (manual) Show($"Masz najnowszą wersję ({Current}).", MessageBoxImage.Information);
+                if (manual) await Show($"Masz najnowszą wersję ({Current}).", DialogKind.Success);
                 return;
             }
             if (!manual && settings.SkippedVersion == rel.Tag) return;
@@ -57,35 +57,47 @@ public static class Updater
             if (busy && !manual) return;
             if (busy)
             {
-                Show("Najpierw dokończ nagranie i zamknij okno edytora, potem zaktualizuj.", MessageBoxImage.Information);
+                await Show("Najpierw dokończ nagranie i zamknij okno edytora, potem zaktualizuj.", DialogKind.Info);
                 return;
             }
 
             var notes = rel.Notes.Trim();
             if (notes.Length > 700) notes = notes[..700] + "…";
-            var answer = Ask(
+            var answer = await Ask(
                 $"Jest nowa wersja Nagrywarki: {rel.Version} (masz {Current}).\n\n" +
                 (notes.Length > 0 ? notes + "\n\n" : "") +
-                "Zaktualizować teraz? Program zamknie się na chwilę i sam uruchomi ponownie.\n" +
-                "(„Nie” = nie przypominaj o tej wersji)");
-            if (!answer)
+                "Zaktualizować teraz? Program zamknie się na chwilę i sam uruchomi ponownie.");
+            if (answer == null) return; // zamknięte X – zapytamy przy następnym sprawdzeniu
+            if (answer == false)
             {
                 settings.SkippedVersion = rel.Tag;
                 settings.Save();
                 return;
             }
 
-            (Application.Current as App)?.ShowTrayHint($"Pobieranie aktualizacji {rel.Version}…");
             string file;
+            var dlg = DarkDialog.Progress(DarkDialog.ActiveOwner(), $"Pobieranie Nagrywarki {rel.Version}…", "Nagrywarka – aktualizacja");
+            using var cts = new CancellationTokenSource();
+            dlg.Finished += r => { if (r == false || r == null) cts.Cancel(); };
             try
             {
-                file = await DownloadAsync(rel);
+                file = await DownloadAsync(rel, new Progress<double>(p =>
+                {
+                    dlg.SetProgress(p);
+                    dlg.SetMessage($"Pobieranie Nagrywarki {rel.Version}…  {p:0}%");
+                }), cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch (Exception ex)
             {
-                Show($"Nie udało się pobrać aktualizacji.\n\n{ex.Message}", MessageBoxImage.Warning);
+                dlg.Close();
+                await Show($"Nie udało się pobrać aktualizacji.\n\n{ex.Message}", DialogKind.Warning);
                 return;
             }
+            dlg.SetMessage("Instalowanie – program za chwilę uruchomi się ponownie…");
 
             Process.Start(new ProcessStartInfo(file, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS") { UseShellExecute = true });
             (Application.Current as App)?.ExitApp();
@@ -105,7 +117,7 @@ public static class Updater
 
     private static async Task<Release?> GetLatestAsync()
     {
-        using var http = NewClient(TimeSpan.FromSeconds(15));
+        using var http = NewClient(TimeSpan.FromSeconds(10));
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         using var resp = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
         if (!resp.IsSuccessStatusCode) return null;
@@ -129,25 +141,41 @@ public static class Updater
         return null;
     }
 
-    private static async Task<string> DownloadAsync(Release rel)
+    private static async Task<string> DownloadAsync(Release rel, IProgress<double> progress, CancellationToken ct)
     {
         var dir = Path.Combine(Path.GetTempPath(), "Nagrywarka-aktualizacja");
         Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, Path.GetFileName(rel.AssetName));
         using var http = NewClient(TimeSpan.FromMinutes(15));
-        using (var stream = await http.GetStreamAsync(rel.AssetUrl))
-        using (var fs = File.Create(file))
-            await stream.CopyToAsync(fs);
+        using (var resp = await http.GetAsync(rel.AssetUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            resp.EnsureSuccessStatusCode();
+            var total = resp.Content.Headers.ContentLength ?? rel.AssetSize;
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            await using var fs = File.Create(file);
+            var buffer = new byte[81920];
+            long done = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+                done += read;
+                if (total > 0) progress.Report(done * 100.0 / total);
+            }
+        }
         var len = new FileInfo(file).Length;
         if (rel.AssetSize > 0 && len != rel.AssetSize)
             throw new InvalidOperationException($"Pobrany plik ma zły rozmiar ({len} zamiast {rel.AssetSize} bajtów).");
         return file;
     }
 
-    private static void Show(string text, MessageBoxImage icon) =>
-        MessageBox.Show(text, "Nagrywarka – aktualizacje", MessageBoxButton.OK, icon, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly);
+    // Ciemne okienka programu, niemodalne (await) – UI nigdy nie jest zablokowane.
+    // Wcześniej był tu MessageBox z MessageBoxOptions.DefaultDesktopOnly: taki komunikat wyświetla system
+    // (MB_SERVICE_NOTIFICATION), a wątek okna czeka na niego BEZ obsługi wiadomości – stąd „(brak odpowiedzi)”.
+    private static Task<bool?> Show(string text, DialogKind kind) =>
+        DarkDialog.ShowAsync(DarkDialog.ActiveOwner(), text, "Nagrywarka – aktualizacje", kind);
 
-    private static bool Ask(string text) =>
-        MessageBox.Show(text, "Nagrywarka – aktualizacja", MessageBoxButton.YesNo, MessageBoxImage.Question,
-            MessageBoxResult.Yes, MessageBoxOptions.DefaultDesktopOnly) == MessageBoxResult.Yes;
+    private static Task<bool?> Ask(string text) =>
+        DarkDialog.ShowAsync(DarkDialog.ActiveOwner(), text, "Nagrywarka – aktualizacja", DialogKind.Question,
+            primary: "Zaktualizuj", secondary: "Nie, pomiń tę wersję");
 }

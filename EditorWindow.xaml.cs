@@ -392,7 +392,7 @@ public partial class EditorWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Nie udało się zapisać pliku:\n" + ex.Message, "Nagrywarka", MessageBoxButton.OK, MessageBoxImage.Error);
+            DarkDialog.ShowModal(this, "Nie udało się zapisać pliku:\n" + ex.Message, "Nagrywarka", DialogKind.Error);
             return false;
         }
     }
@@ -475,10 +475,10 @@ public partial class EditorWindow : Window
         bool keptSomething = _saved || _result != null;
         if (!keptSomething && _cts == null)
         {
-            var answer = MessageBox.Show(this,
+            var answer = DarkDialog.ShowModal(this,
                 "Nagranie nie zostało ani skopiowane, ani zapisane.\nZamknąć i usunąć je?",
-                "Nagrywarka", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes) { e.Cancel = true; return; }
+                "Nagrywarka", DialogKind.Question, primary: "Usuń i zamknij", secondary: "Wróć");
+            if (answer != true) { e.Cancel = true; return; }
         }
         _cts?.Cancel();
         base.OnClosing(e);

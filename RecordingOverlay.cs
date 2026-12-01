@@ -53,8 +53,8 @@ public sealed class RegionBorderWindow : Window
 }
 
 /// <summary>
-/// Pasek nad zaznaczeniem: [Start] [X] → odliczanie 3-2-1 → [● 00:12] [■ Stop] [Usuń].
-/// Nie trafia do nagrania (SetWindowDisplayAffinity), więc może leżeć nawet na nagrywanym obszarze.
+/// Pasek nagrywania: [Start] [X] → odliczanie 3-2-1 → [● 00:12] [■ Stop] [Usuń].
+/// Zawsze u góry na środku monitora; nie trafia do nagrania (SetWindowDisplayAffinity).
 /// </summary>
 public sealed class RecordingToolbar : Window
 {
@@ -128,6 +128,7 @@ public sealed class RecordingToolbar : Window
 
         SourceInitialized += (_, _) => Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
         Loaded += (_, _) => Place();
+        SizeChanged += (_, _) => Place(); // szerokość zmienia się (Start → odliczanie → nagrywanie) – zostaje na środku
         _timer.Tick += (_, _) =>
         {
             UpdateTime();
@@ -170,7 +171,7 @@ public sealed class RecordingToolbar : Window
             panel.Children.Add(new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0) });
         return new Button { Content = panel, Template = tpl, Cursor = Cursors.Hand, Focusable = false };
     }
-    /// <summary>Ustawia pasek nad zaznaczeniem (albo pod nim / w środku, gdy brak miejsca).</summary>
+    /// <summary>Ustawia pasek u góry, na środku obszaru roboczego monitora z nagrywanym obszarem.</summary>
     private void Place()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -178,14 +179,11 @@ public sealed class RecordingToolbar : Window
         var dpi = VisualTreeHelper.GetDpi(this);
         int w = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
         int h = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
-        // Obszar roboczy monitora (bez paska zadań) – żeby Stop nie chował się pod paskiem.
+        // Zawsze u góry, na środku obszaru roboczego monitora (bez paska zadań) – tam, gdzie był pasek „● Nagraj”.
+        // Pasek nie trafia do nagrania, więc może leżeć nawet na nagrywanym obszarze.
         var m = _region.Monitor;
-        int left = m.WorkLeft + 8, top = m.WorkTop + 8, right = m.WorkRight - 8, bottom = m.WorkBottom - 8;
-        int x = Math.Clamp(_region.X + (_region.Width - w) / 2, left, Math.Max(left, right - w));
-        int y = _region.Y - h - 14;
-        if (y < top) y = _region.Bottom + 14;
-        if (y + h > bottom) y = Math.Max(top, _region.Y + 14); // w środku – i tak nie widać go na nagraniu
-        if (y + h > bottom) y = bottom - h;
+        int x = m.WorkLeft + (m.WorkRight - m.WorkLeft - w) / 2;
+        int y = m.WorkTop + (int)Math.Round(16 * dpi.DpiScaleY);
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
     }
 

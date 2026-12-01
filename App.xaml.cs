@@ -141,9 +141,13 @@ public partial class App : Application
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, ShowActivated = false,
             };
             ed.Show();
+            _ = DarkDialog.ShowAsync(null, $"Masz najnowszą wersję ({Updater.Current}).", "Nagrywarka – aktualizacje", DialogKind.Success);
+            var dlg = Windows.OfType<DarkDialog>().First();
+            dlg.Left = -6000;
             await Task.Delay(3500);
             Save(_main, "okno-glowne.png");
             Save(ed, "edytor.png");
+            Save(dlg, "okienko.png");
         }
         catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "blad.txt"), ex.ToString()); }
         _tray?.Dispose();
@@ -173,7 +177,15 @@ public partial class App : Application
 
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(e.Exception.ToString(), "Nagrywarka – nieoczekiwany błąd", MessageBoxButton.OK, MessageBoxImage.Error);
         e.Handled = true;
+        try
+        {
+            DarkDialog.ShowModal(DarkDialog.ActiveOwner(), e.Exception.Message + "\n\nSzczegóły:\n" + e.Exception.GetType().Name +
+                " w " + (e.Exception.TargetSite?.Name ?? "?"), "Nagrywarka – nieoczekiwany błąd", DialogKind.Error);
+        }
+        catch
+        {
+            MessageBox.Show(e.Exception.ToString(), "Nagrywarka – nieoczekiwany błąd", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 }

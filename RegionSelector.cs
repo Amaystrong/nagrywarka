@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -417,18 +417,18 @@ public static class RegionSelector
                 h.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
             }
 
-            // pasek przy zaznaczeniu: pod nim, a gdy brak miejsca – nad nim albo w środku przy dolnej krawędzi
-            _bar.Visibility = _mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+            // pasek „● Nagraj  ✕” zawsze u góry, na środku obszaru roboczego monitora (jak w Narzędziu Wycinanie);
+            // nie rusza się przy zmianie zaznaczenia. W tym samym miejscu pojawia się potem pasek nagrywania.
+            _bar.Visibility = _mode == Mode.Drawing ? Visibility.Collapsed : Visibility.Visible;
             if (_bar.Visibility == Visibility.Visible)
             {
                 _bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                var bw = _bar.DesiredSize.Width; var bh = _bar.DesiredSize.Height;
-                double x = Math.Clamp(r.Right - bw, 8, Math.Max(8, ActualWidth - bw - 8));
-                double y = r.Bottom + 10;
-                if (y + bh > ActualHeight - 8) y = r.Top - bh - 10;
-                if (y < 8) y = r.Bottom - bh - 10;
-                Canvas.SetLeft(_bar, x);
-                Canvas.SetTop(_bar, y);
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double workLeft = (_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX;
+                double workRight = (_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX;
+                double workTop = (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY;
+                Canvas.SetLeft(_bar, Math.Round((workLeft + workRight - _bar.DesiredSize.Width) / 2));
+                Canvas.SetTop(_bar, Math.Round(workTop + 16));
             }
         }
 
