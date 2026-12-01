@@ -376,16 +376,6 @@ public partial class App : Application
         EditorWindow? ed = null;
         try
         {
-            var session = TempFiles.NewSession();
-            var copy = Path.Combine(session, "nagranie.mp4");
-            File.Copy(video, copy, true);
-            ed = new EditorWindow(copy, session, _main!.Settings);
-            ed.Show();
-            ed.Activate();
-            await Task.Delay(3000);
-            var probe = ed.TestProbe();
-            L($"edytor gotowy; rozmiar wideo {probe.VideoW}×{probe.VideoH}");
-
             async Task Click(Point p) { Mouse(p); await Task.Delay(80); ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(60); ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(250); }
             async Task DragTo(Point a, Point b)
             {
@@ -404,6 +394,36 @@ public partial class App : Application
                 if (shift) ScreenGrab.keybd_event(0x10, 0, 2, IntPtr.Zero);
                 await Task.Delay(60);
             }
+
+            if (video == "nagraj")
+            {
+                // PRAWDZIWE nagranie jak u Marcina: skrót → zaznaczenie obszaru 2384×1224 myszą → Enter → 2-1 → ~3 s → skrót (stop) → edytor
+                L("nagranie: skrót");
+                _main!.TestHotkey();
+                await Task.Delay(1200);
+                await DragTo(new Point(88, 84), new Point(88 + 2384, 84 + 1224));
+                await Task.Delay(400);
+                await Key(0x0D); // Nagraj
+                L("nagranie: Enter – odliczanie");
+                await Task.Delay(2600 + 3000);
+                _main.TestHotkey(); // stop
+                L("nagranie: stop");
+                for (int i = 0; i < 100 && ed == null; i++) { await Task.Delay(200); ed = Windows.OfType<EditorWindow>().FirstOrDefault(); }
+                if (ed == null) throw new InvalidOperationException("edytor nie otworzył się po nagraniu");
+                await Task.Delay(3000);
+            }
+            else
+            {
+                var session = TempFiles.NewSession();
+                var copy = Path.Combine(session, "nagranie.mp4");
+                File.Copy(video, copy, true);
+                ed = new EditorWindow(copy, session, _main!.Settings);
+                ed.Show();
+                ed.Activate();
+                await Task.Delay(3000);
+            }
+            var probe = ed.TestProbe();
+            L($"edytor gotowy; rozmiar wideo {probe.VideoW}×{probe.VideoH}; stan okna {ed.WindowState}");
 
             // 1) narzędzie Strzałka – kliknięcie przycisku na pasku, potem przeciągnięcie na podglądzie
             await Click(ed.TestToolButton(1));
@@ -447,6 +467,16 @@ public partial class App : Application
             await Key(0x1B);
             L($"po Esc: tekst bez zmian: {ed.TestDescribe(^1)}");
 
+            // 7) okno zmaksymalizowane, odtwarzanie w trakcie – rysowanie strzałki
+            ed.WindowState = WindowState.Maximized;
+            await Task.Delay(1200);
+            await Key(0x41); // A
+            await Key(0x20); // Spacja – odtwarzanie
+            await Task.Delay(500);
+            int n0 = ed.TestCount;
+            await DragTo(ed.TestPreviewPoint(0.3, 0.2), ed.TestPreviewPoint(0.6, 0.45));
+            L($"zmaksymalizowane + odtwarzanie: rysunków {n0} → {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+
             ed.TestSnapshot(Path.Combine(dir, "edytor-po-tescie.png"));
         }
         catch (Exception ex) { L(ex.ToString()); }
@@ -480,6 +510,7 @@ public partial class App : Application
 
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
+        Log.Write("WYJĄTEK: " + e.Exception);
         e.Handled = true;
         try
         {

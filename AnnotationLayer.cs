@@ -159,8 +159,9 @@ public sealed class AnnotationLayer : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        if (Scale <= 0 || double.IsNaN(Scale)) return;
         var screen = e.GetPosition(this);
+        Log.Write($"rysunki: down {screen.X:0},{screen.Y:0} warstwa {ActualWidth:0}x{ActualHeight:0} wideo {VideoSize.Width}x{VideoSize.Height} skala {Scale:0.###} narzędzie {Tool?.ToString() ?? "kursor"} czas {_time:0.00} rysunków {Items.Count} kliknięć {e.ClickCount}");
+        if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) { Log.Write("rysunki: zła skala – pomijam"); return; }
         var v = ToVideo(screen);
         e.Handled = true;
 
@@ -168,6 +169,7 @@ public sealed class AnnotationLayer : FrameworkElement
         int h = HandleAt(screen);
         if (h >= 0)
         {
+            Log.Write($"rysunki: uchwyt {h}");
             StartDrag(Drag.Handle, v, Selected!);
             _handle = h;
             return;
@@ -178,6 +180,7 @@ public sealed class AnnotationLayer : FrameworkElement
         var hit = ItemAt(screen);
         if (hit != null)
         {
+            Log.Write($"rysunki: trafiony {hit.Kind} → przesuwanie");
             Select(hit);
             if (e.ClickCount == 2 && hit.Kind == AnnotationKind.Text)
             {
@@ -191,9 +194,11 @@ public sealed class AnnotationLayer : FrameworkElement
         // 3) puste miejsce: narzędzie rysowania tworzy nowy rysunek, kursor odznacza
         if (Tool is not { } kind)
         {
+            Log.Write("rysunki: kursor, puste miejsce – odznaczenie");
             Select(null);
             return;
         }
+        Log.Write($"rysunki: nowy {kind} w {v.X:0},{v.Y:0}");
         BeforeChange?.Invoke();
         var (start, end) = NewTimes();
         var a = new Annotation
@@ -281,6 +286,7 @@ public sealed class AnnotationLayer : FrameworkElement
         if (_drag == Drag.None) return;
         ReleaseMouseCapture();
         var sel = Selected;
+        Log.Write($"rysunki: up tryb {_drag} rysunek {sel?.Kind} ({sel?.P1.X:0},{sel?.P1.Y:0})→({sel?.P2.X:0},{sel?.P2.Y:0}) rysunków {Items.Count}");
         if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length * Scale < 6)
         {
             Items.Remove(sel); // za mały – to było tylko kliknięcie

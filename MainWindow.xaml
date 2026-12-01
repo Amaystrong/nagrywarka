@@ -15,7 +15,7 @@
     </Window.Resources>
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
         <DockPanel>
-            <local:TitleBar DockPanel.Dock="Top" Title="Nagrywarka" CanMaximize="False"/>
+            <local:TitleBar x:Name="WindowTitleBar" DockPanel.Dock="Top" Title="Nagrywarka" CanMaximize="False"/>
             <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="16,2,16,16">
                     <Button x:Name="RecordButton" Style="{StaticResource PrimaryButton}" Click="RecordButton_Click" Height="54" FontSize="17">

@@ -11,7 +11,7 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <local:TitleBar Title="Nagrywarka — przytnij i wyślij"/>
+            <local:TitleBar x:Name="WindowTitleBar" Title="Nagrywarka — przytnij i wyślij"/>
 
             <Grid Grid.Row="1" Margin="16,4,16,14">
                 <Grid.RowDefinitions>

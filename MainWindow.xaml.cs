@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DarkWindow.Apply(this, resizable: false);
+        WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current}"; // numer wersji w tytule
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         FillControls();
         SourceInitialized += (_, _) => RegisterHotkey();
@@ -162,6 +163,9 @@ public partial class MainWindow : Window
     }
 
     public void StartRecordingFromAnywhere() => OnHotkey();
+
+    /// <summary>Do testów: jak naciśnięcie skrótu nagrywania.</summary>
+    internal void TestHotkey() => OnHotkey();
 
     /// <summary>Dźwięk / efekty przełączone na pasku „Nagraj” – odśwież przełączniki w oknie głównym.</summary>
     private void RefreshAudioToggles()

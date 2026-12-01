@@ -32,6 +32,7 @@ public partial class EditorWindow : Window
     {
         InitializeComponent();
         DarkWindow.Apply(this);
+        WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current} — przytnij i wyślij"; // numer wersji w tytule
         _recording = recording;
         _sessionDir = sessionDir;
         _settings = settings;
@@ -83,6 +84,7 @@ public partial class EditorWindow : Window
                 _videoW = size.W; _videoH = size.H;
                 Annotations.VideoSize = new Size(size.W, size.H);
             }
+            Log.Write($"edytor: {_recording} czas {duration:0.0}s wideo {_videoW}x{_videoH}; okno {ActualWidth:0}x{ActualHeight:0} stan {WindowState}; DPI {VisualTreeHelper.GetDpi(this).PixelsPerDip:0.##}; podgląd {Annotations.ActualWidth:0}x{Annotations.ActualHeight:0}");
             UpdateRangeText();
         }
         catch (Exception ex)
@@ -198,7 +200,13 @@ public partial class EditorWindow : Window
         AnnTrack.BeforeChange += PushUndo;
         Annotations.Changed += AnnotationsChanged;
         AnnTrack.Changed += AnnotationsChanged;
-        Annotations.SelectionChanged += () => { AnnTrack.Selected = Annotations.Selected; AnnTrack.Refresh(); };
+        Annotations.SelectionChanged += () =>
+        {
+            AnnTrack.Selected = Annotations.Selected;
+            AnnTrack.Refresh();
+            if (Annotations.Selected is { Kind: AnnotationKind.Text } t && _fontSizeBox != null)
+                _fontSizeBox.Text = ((int)Math.Round(t.TextSize * 1080)).ToString(); // pokaż rozmiar zaznaczonego tekstu
+        };
         AnnTrack.SelectRequested += a =>
         {
             Annotations.Select(a);
@@ -209,7 +217,7 @@ public partial class EditorWindow : Window
     }
 
     private RegionSelector.BarToggle? _toolText, _bgToggle;
-    private ComboBox? _fontBox, _sizeBox;
+    private ComboBox? _fontBox;
 
     private void BuildDrawToolbar()
     {
@@ -258,15 +266,27 @@ public partial class EditorWindow : Window
         };
         DrawToolbar.Children.Add(_fontBox);
 
-        _sizeBox = new ComboBox { Width = 90, Height = 32, Margin = new Thickness(8, 0, 0, 0), Focusable = false, ToolTip = "Wielkość tekstu" };
-        MainWindow.Fill(_sizeBox, new[] { ("Mały", 0.045), ("Średni", 0.065), ("Duży", 0.09) }, 0.065);
-        _sizeBox.SelectionChanged += (_, _) =>
+        // rozmiar czcionki: liczba w punktach względem filmu 1080p (8–200), strzałki ▲▼, kółko myszy, wpisanie + Enter
+        _fontSizeBox = new TextBox { Width = 46, Height = 32, Margin = new Thickness(8, 0, 0, 0), Text = "70", VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center, ToolTip = "Rozmiar czcionki (pkt przy filmie 1080p, 8–200). Kółko myszy / strzałki zmieniają." };
+        _fontSizeBox.PreviewKeyDown += (_, e) =>
         {
-            var z = MainWindow.Selected(_sizeBox, 0.065);
-            Annotations.CurrentTextSize = z;
-            if (Annotations.Selected is { Kind: AnnotationKind.Text } s && Math.Abs(s.TextSize - z) > 0.0001) { PushUndo(); s.TextSize = z; AnnotationsChanged(); }
+            if (e.Key == Key.Enter) { CommitFontSize(); Focus(); e.Handled = true; }
+            else if (e.Key == Key.Up) { StepFontSize(+2); e.Handled = true; }
+            else if (e.Key == Key.Down) { StepFontSize(-2); e.Handled = true; }
         };
-        DrawToolbar.Children.Add(_sizeBox);
+        _fontSizeBox.LostKeyboardFocus += (_, _) => CommitFontSize();
+        _fontSizeBox.PreviewMouseWheel += (_, e) => { StepFontSize(e.Delta > 0 ? +2 : -2); e.Handled = true; };
+        var up = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Większa czcionka" };
+        var down = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Mniejsza czcionka", Margin = new Thickness(0, 2, 0, 0) };
+        up.Click += (_, _) => StepFontSize(+2);
+        down.Click += (_, _) => StepFontSize(-2);
+        var arrows = new StackPanel { Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        arrows.Children.Add(up);
+        arrows.Children.Add(down);
+        DrawToolbar.Children.Add(_fontSizeBox);
+        DrawToolbar.Children.Add(arrows);
+        DrawToolbar.Children.Add(new TextBlock { Text = "pkt", Foreground = (Brush)res["SubtextBrush"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
 
         _bgToggle = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(8, 0, 0, 0) };
         _bgToggle.Click += (_, _) =>
@@ -290,6 +310,27 @@ public partial class EditorWindow : Window
         Annotations.Hint += h => SetStatus(StatusKind.Info, h);
         SetTool(AnnotationKind.Arrow); // od razu można rysować strzałkę (wybrane narzędzie jest podświetlone)
         SetColor(DrawColors[0].Color);
+    }
+
+    private TextBox? _fontSizeBox;
+
+    private void StepFontSize(int delta)
+    {
+        if (_fontSizeBox == null) return;
+        int v = int.TryParse(_fontSizeBox.Text, out var cur) ? cur : 70;
+        _fontSizeBox.Text = Math.Clamp(v + delta, 8, 200).ToString();
+        CommitFontSize();
+    }
+
+    /// <summary>Rozmiar w pkt (film 1080p) → TextSize jako część wysokości filmu; działa na nowy i zaznaczony tekst.</summary>
+    private void CommitFontSize()
+    {
+        if (_fontSizeBox == null) return;
+        int pt = Math.Clamp(int.TryParse(_fontSizeBox.Text, out var v) ? v : 70, 8, 200);
+        _fontSizeBox.Text = pt.ToString();
+        double z = pt / 1080.0;
+        Annotations.CurrentTextSize = z;
+        if (Annotations.Selected is { Kind: AnnotationKind.Text } s && Math.Abs(s.TextSize - z) > 0.00001) { PushUndo(); s.TextSize = z; AnnotationsChanged(); }
     }
 
     private void UpdateBgToggle() =>
