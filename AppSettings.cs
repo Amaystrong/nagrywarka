@@ -13,6 +13,16 @@ public sealed class AppSettings
     public bool RecordSystemAudio { get; set; } = true;
     public bool RecordMicrophone { get; set; } = false;
     public bool ShowCursor { get; set; } = true;
+
+    // Efekty do poradników (widoczne na nagraniu) – domyślnie wyłączone
+    public bool EffectCursor { get; set; } = false;
+    public bool EffectClicks { get; set; } = false;
+    public bool EffectKeys { get; set; } = false;
+    /// <summary>Pokazuj też zwykłe litery/cyfry (uwaga: wpisywane hasła byłyby widoczne na nagraniu).</summary>
+    public bool EffectShowAllKeys { get; set; } = false;
+    public string HighlightColor { get; set; } = "#FFD400";
+    /// <summary>Średnica podświetlenia kursora w DIP (przy 100% skali = piksele).</summary>
+    public int HighlightSize { get; set; } = 48;
     public int RecordFps { get; set; } = 30;
 
     // Praca w tle

@@ -68,13 +68,60 @@ public partial class MainWindow : Window
 
     public void StartRecordingFromAnywhere() => OnHotkey();
 
-    /// <summary>Dźwięk przełączony na pasku „Nagraj” – odśwież przełączniki w oknie głównym.</summary>
+    /// <summary>Dźwięk / efekty przełączone na pasku „Nagraj” – odśwież przełączniki w oknie głównym.</summary>
     private void RefreshAudioToggles()
     {
         _loadingUi = true;
         SystemAudioBox.IsChecked = _settings.RecordSystemAudio;
         MicBox.IsChecked = _settings.RecordMicrophone;
+        FxCursorBox.IsChecked = _settings.EffectCursor;
+        FxClicksBox.IsChecked = _settings.EffectClicks;
+        FxKeysBox.IsChecked = _settings.EffectKeys;
+        FxAllKeysBox.IsEnabled = _settings.EffectKeys;
         _loadingUi = false;
+    }
+
+    // ---------- efekty: kolor i rozmiar podświetlenia ----------
+
+    private static readonly (string Name, string Hex)[] Swatches =
+        { ("Żółty", "#FFD400"), ("Niebieski", "#3EA6FF"), ("Zielony", "#3BD16F"), ("Różowy", "#FF5FA8") };
+
+    private void BuildSwatches()
+    {
+        SwatchPanel.Children.Clear();
+        foreach (var (name, hex) in Swatches)
+        {
+            var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+            bool selected = string.Equals(_settings.HighlightColor, hex, StringComparison.OrdinalIgnoreCase);
+            var b = new Button
+            {
+                Width = 28, Height = 28, Margin = new Thickness(0, 0, 8, 0), ToolTip = name, Cursor = System.Windows.Input.Cursors.Hand,
+                Template = SwatchTemplate(color, selected),
+            };
+            var h = hex;
+            b.Click += (_, _) => { _settings.HighlightColor = h; _settings.Save(); BuildSwatches(); };
+            SwatchPanel.Children.Add(b);
+        }
+    }
+
+    private static ControlTemplate SwatchTemplate(System.Windows.Media.Color color, bool selected)
+    {
+        var t = new ControlTemplate(typeof(Button));
+        var e = new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));
+        e.SetValue(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Media.SolidColorBrush(color));
+        e.SetValue(System.Windows.Shapes.Shape.StrokeProperty, selected ? System.Windows.Media.Brushes.White : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x2A, 0x2B, 0x33)));
+        e.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, selected ? 3.0 : 1.0);
+        t.VisualTree = e;
+        return t;
+    }
+
+    private void SizeSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SizeText == null) return;
+        SizeText.Text = $"{(int)SizeSlider.Value} px";
+        if (_loadingUi || !IsInitialized) return; // w trakcie InitializeComponent suwak zgłasza wartość minimalną
+        _settings.HighlightSize = (int)SizeSlider.Value;
+        _settings.Save();
     }
 
     public void ApplyAutostartChoice(bool enabled)
@@ -144,6 +191,7 @@ public partial class MainWindow : Window
         var previousState = WindowState;
         RegionBorderWindow? border = null;
         ScreenRecorder? recorder = null;
+        RecordingEffects? effects = null;
         string? session = null;
         try
         {
@@ -184,8 +232,17 @@ public partial class MainWindow : Window
             _toolbar.StopRequested += k => _stopTcs?.TrySetResult(k);
             _toolbar.ShowRecording(() => recorder.Elapsed);
 
+            // efekty do poradników (kursor / kliknięcia / klawisze) – tylko w trakcie nagrywania
+            if (RecordingEffects.AnyEnabled(_settings))
+            {
+                try { effects = new RecordingEffects(region, _settings); effects.Start(); }
+                catch { effects?.Dispose(); effects = null; }
+            }
+
             var keep = await _stopTcs.Task;
             _stopTcs = null;
+            effects?.Dispose();
+            effects = null;
             _toolbar.ShowSaving();
 
             string file;
@@ -217,6 +274,7 @@ public partial class MainWindow : Window
         finally
         {
             _stopTcs = null;
+            effects?.Dispose(); // haki zawsze zdjęte – także przy błędzie
             CloseOverlays(ref border);
             recorder?.Dispose();
             _busy = false;
@@ -264,6 +322,14 @@ public partial class MainWindow : Window
         SystemAudioBox.IsChecked = s.RecordSystemAudio;
         MicBox.IsChecked = s.RecordMicrophone;
         CursorBox.IsChecked = s.ShowCursor;
+        FxCursorBox.IsChecked = s.EffectCursor;
+        FxClicksBox.IsChecked = s.EffectClicks;
+        FxKeysBox.IsChecked = s.EffectKeys;
+        FxAllKeysBox.IsChecked = s.EffectShowAllKeys;
+        FxAllKeysBox.IsEnabled = s.EffectKeys;
+        SizeSlider.Value = Math.Clamp(s.HighlightSize, 24, 96);
+        SizeText.Text = $"{s.HighlightSize} px";
+        BuildSwatches();
         Fill(RecordFpsBox, new[] { ("30 FPS", 30), ("60 FPS", 60) }, s.RecordFps);
 
         Fill(TargetBox, AppSettings.TargetOrder.Select(t => (s.TargetLabel(t), t)), s.Target);
@@ -288,6 +354,11 @@ public partial class MainWindow : Window
         s.RecordSystemAudio = SystemAudioBox.IsChecked == true;
         s.RecordMicrophone = MicBox.IsChecked == true;
         s.ShowCursor = CursorBox.IsChecked == true;
+        s.EffectCursor = FxCursorBox.IsChecked == true;
+        s.EffectClicks = FxClicksBox.IsChecked == true;
+        s.EffectKeys = FxKeysBox.IsChecked == true;
+        s.EffectShowAllKeys = FxAllKeysBox.IsChecked == true;
+        FxAllKeysBox.IsEnabled = s.EffectKeys;
         s.RecordFps = Selected(RecordFpsBox, 30);
         s.Target = Selected(TargetBox, TargetPlatform.Discord);
         s.ConvertImmediately = ConvertNowBox.IsChecked == true;

@@ -31,7 +31,10 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
 3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
-   Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M).
+   Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M) oraz efektów do poradników:
+   podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor i rozmiar w oknie głównym).
+   Klawisze: domyślnie tylko skróty z Ctrl / Alt / Win i klawisze specjalne – zwykłe litery (np. hasła) nie są pokazywane,
+   chyba że włączysz „Pokazuj wszystkie klawisze”. Nic nie jest zapisywane na dysku.
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.

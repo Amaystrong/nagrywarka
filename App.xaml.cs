@@ -82,6 +82,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-efekty "folder" – krótkie nagranie testowe z efektami (kursor, kliknięcie, klawisze), klatka do PNG
+        var fxIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-efekty", StringComparison.OrdinalIgnoreCase));
+        if (fxIdx >= 0 && fxIdx + 1 < e.Args.Length)
+        {
+            _ = TestEffectsAsync(e.Args[fxIdx + 1]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -231,6 +239,45 @@ public partial class App : Application
         }
         catch (Exception ex) { report.AppendLine(ex.ToString()); }
         File.WriteAllText(Path.Combine(dir, "zaznaczenie-test.txt"), report.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
+    private async Task TestEffectsAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var report = new System.Text.StringBuilder();
+        string? session = null;
+        try
+        {
+            var mon = MonitorInfo.GetAll().First();
+            // obszar 640×360 na środku monitora
+            var region = new CaptureRegion(mon, mon.Left + mon.Width / 2 - 320, mon.Top + mon.Height / 2 - 180, 640, 360);
+            var s = new AppSettings { RecordSystemAudio = false, RecordMicrophone = false, ShowCursor = false, RecordFps = 30,
+                EffectCursor = true, EffectClicks = true, EffectKeys = true, HighlightColor = "#FFD400", HighlightSize = 48 };
+            session = TempFiles.NewSession();
+            using var rec = new ScreenRecorder(region, s, session);
+            await rec.StartAsync();
+            var fx = new RecordingEffects(region, s);
+            fx.Start();
+            report.AppendLine($"haki założone: {fx.HooksInstalled}");
+            int cx = region.X + 200, cy = region.Y + 180;
+            fx.TestMoveHighlight(cx, cy);
+            await Task.Delay(500);
+            fx.TestKeys("Ctrl + Shift + S");
+            for (int i = 0; i < 12; i++) { fx.TestClick(region.X + 440, region.Y + 180); await Task.Delay(100); } // pierścienie
+            await Task.Delay(200);
+            fx.Dispose();
+            report.AppendLine($"po zakończeniu haki zdjęte: {!fx.HooksInstalled}");
+            var file = await rec.StopAsync();
+            // klatka ~0,65 s po starcie efektów: podświetlenie + pierścień + klawisze
+            var frame = Path.Combine(dir, "efekty-klatka.png");
+            var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-hide_banner", "-loglevel", "error", "-sseof", "-0.6", "-i", file, "-frames:v", "1", frame });
+            report.AppendLine($"klatka z nagrania: {(File.Exists(frame) ? "zapisana" : "BRAK " + r.StdErr)}");
+        }
+        catch (Exception ex) { report.AppendLine(ex.ToString()); }
+        finally { if (session != null) TempFiles.DeleteSession(session); }
+        File.WriteAllText(Path.Combine(dir, "efekty-test.txt"), report.ToString());
         _tray?.Dispose();
         Environment.Exit(0);
     }

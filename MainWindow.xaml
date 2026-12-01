@@ -42,6 +42,26 @@
                     </Border>
 
                     <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="EFEKTY (PORADNIKI) – WIDOCZNE NA NAGRANIU" Style="{StaticResource SectionHeader}"/>
+                            <CheckBox x:Name="FxCursorBox" Content="Podświetlenie kursora" Click="Setting_Changed"/>
+                            <CheckBox x:Name="FxClicksBox" Content="Efekt kliknięć (lewy niebieski, prawy pomarańczowy, środkowy zielony)" Click="Setting_Changed"/>
+                            <CheckBox x:Name="FxKeysBox" Content="Pokazuj klawisze (skróty z Ctrl / Alt / Win i klawisze specjalne)" Click="Setting_Changed"/>
+                            <CheckBox x:Name="FxAllKeysBox" Content="Pokazuj wszystkie klawisze" Click="Setting_Changed" Margin="46,2,0,5"
+                                      ToolTip="Uwaga: na nagraniu będzie widać wszystko, co wpisujesz – także hasła. Nic nie jest zapisywane na dysku."/>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="Kolor podświetlenia" Width="150" Style="{StaticResource Label}"/>
+                                <StackPanel x:Name="SwatchPanel" Orientation="Horizontal"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="Rozmiar podświetlenia" Width="150" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="SizeText" DockPanel.Dock="Right" Width="48" TextAlignment="Right" Foreground="{StaticResource SubtextBrush}"/>
+                                <Slider x:Name="SizeSlider" Minimum="24" Maximum="96" TickFrequency="4" IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center" ValueChanged="SizeSlider_Changed"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="150"/>

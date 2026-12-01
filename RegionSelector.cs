@@ -59,11 +59,14 @@ public static class RegionSelector
     internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
 
     /// <summary>Przełącza dźwięk systemowy / mikrofon, zapisuje ustawienia i odświeża paski na wszystkich monitorach.</summary>
-    private static void ToggleAudio(bool microphone)
+    private static void ToggleAudio(bool microphone) =>
+        Toggle(s => { if (microphone) s.RecordMicrophone = !s.RecordMicrophone; else s.RecordSystemAudio = !s.RecordSystemAudio; });
+
+    /// <summary>Przełącza ustawienie z paska, zapisuje je i odświeża paski na wszystkich monitorach + okno główne.</summary>
+    private static void Toggle(Action<AppSettings> change)
     {
         if (_settings == null) return;
-        if (microphone) _settings.RecordMicrophone = !_settings.RecordMicrophone;
-        else _settings.RecordSystemAudio = !_settings.RecordSystemAudio;
+        change(_settings);
         _settings.Save();
         foreach (var w in _active ?? new()) w.UpdateAudioButtons();
         _audioChanged?.Invoke();
@@ -222,8 +225,15 @@ public static class RegionSelector
             {
                 _sysAudioBtn = MakeToggle(() => ToggleAudio(microphone: false));
                 _micBtn = MakeToggle(() => ToggleAudio(microphone: true));
+                _cursorBtn = MakeToggle(() => Toggle(s => s.EffectCursor = !s.EffectCursor));
+                _clicksBtn = MakeToggle(() => Toggle(s => s.EffectClicks = !s.EffectClicks));
+                _keysBtn = MakeToggle(() => Toggle(s => s.EffectKeys = !s.EffectKeys));
                 panel.Children.Add(_sysAudioBtn);
                 panel.Children.Add(_micBtn);
+                panel.Children.Add(new Border { Width = 1, Height = 22, Margin = new Thickness(8, 0, 2, 0), Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)) });
+                panel.Children.Add(_cursorBtn);
+                panel.Children.Add(_clicksBtn);
+                panel.Children.Add(_keysBtn);
                 UpdateAudioButtons();
             }
             panel.Children.Add(cancel);
@@ -240,7 +250,7 @@ public static class RegionSelector
             };
         }
 
-        private Button? _sysAudioBtn, _micBtn;
+        private Button? _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn;
 
         private static Button MakeToggle(Action onClick)
         {
@@ -266,6 +276,19 @@ public static class RegionSelector
             _micBtn.Content = mic ? "" : "";         // mikrofon / mikrofon wyłączony
             _micBtn.Foreground = mic ? on : off;
             _micBtn.ToolTip = $"Mikrofon: {(mic ? "wł." : "wył.")}  (M)";
+
+            // efekty do poradników: wł. = jasny fiolet, wył. = szary
+            var accent = new SolidColorBrush(Color.FromRgb(0x8C, 0x95, 0xFF));
+            void Fx(Button? b, string glyph, bool state, string name)
+            {
+                if (b == null) return;
+                b.Content = glyph;
+                b.Foreground = state ? accent : off;
+                b.ToolTip = $"{name}: {(state ? "wł." : "wył.")}  (widoczne na nagraniu)";
+            }
+            Fx(_cursorBtn, "", _settings.EffectCursor, "Podświetlenie kursora");
+            Fx(_clicksBtn, "", _settings.EffectClicks, "Efekt kliknięć");
+            Fx(_keysBtn, "", _settings.EffectKeys, "Pokazuj klawisze");
         }
 
         private void PlaceOnMonitor()
