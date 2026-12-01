@@ -14,7 +14,11 @@ public sealed record ConvertRequest(
     int MaxHeight,
     double Speed,
     /// <summary>Zakres rozmiaru (null = bez limitu).</summary>
-    SizeWindow? Window);
+    SizeWindow? Window,
+    /// <summary>Rysunki do wtopienia (PNG w rozdzielczości źródła + czasy na osi źródła).</summary>
+    IReadOnlyList<OverlayImage>? Overlays = null);
+
+public sealed record OverlayImage(string Png, double Start, double End);
 
 public sealed record ConvertProgress(string Message, double? Percent = null, bool IsLogLine = false);
 
@@ -261,15 +265,40 @@ public static class VideoConverter
         var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
         if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
         args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Input });
-        args.AddRange(new[] { "-map", "0:v:0" });
-        if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
 
         var vf = new List<string>();
         if (Math.Abs(req.Speed - 1) > 0.001) vf.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
         if (plan.Height is { } h) vf.Add($"scale=-2:'min({h},ih)':flags=lanczos");
         else vf.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2"); // yuv420p wymaga parzystych wymiarów
         vf.Add($"fps={plan.FpsText}");
-        args.AddRange(new[] { "-vf", string.Join(",", vf) });
+
+        // Rysunki (strzałki / ramki): przezroczyste PNG nakładane PRZED przyspieszeniem i skalowaniem,
+        // w czasie liczonym od nowego początku (przycięcie). Bez rysunków – dokładnie ta sama ścieżka co wcześniej.
+        var overlays = (req.Overlays ?? Array.Empty<OverlayImage>())
+            .Select(o => (o.Png, S: Math.Max(0, o.Start - req.TrimStart), E: o.End - req.TrimStart))
+            .Where(o => o.E > 0 && o.S < req.TrimEnd - req.TrimStart && File.Exists(o.Png))
+            .ToList();
+        if (overlays.Count == 0)
+        {
+            args.AddRange(new[] { "-map", "0:v:0" });
+            if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
+            args.AddRange(new[] { "-vf", string.Join(",", vf) });
+        }
+        else
+        {
+            foreach (var o in overlays) args.AddRange(new[] { "-i", o.Png });
+            var fc = new System.Text.StringBuilder();
+            string prev = "[0:v]";
+            for (int i = 0; i < overlays.Count; i++)
+            {
+                var (_, s, e) = overlays[i];
+                fc.Append($"{prev}[{i + 1}:v]overlay=0:0:enable='between(t,{FFmpeg.Inv(s, "0.000")},{FFmpeg.Inv(e, "0.000")})'[o{i}];");
+                prev = $"[o{i}]";
+            }
+            fc.Append($"{prev}{string.Join(",", vf)}[vout]");
+            args.AddRange(new[] { "-filter_complex", fc.ToString(), "-map", "[vout]" });
+            if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
+        }
 
         args.AddRange(new[] { "-c:v", plan.Encoder });
         args.AddRange(VideoOptions(plan, cq, rate));

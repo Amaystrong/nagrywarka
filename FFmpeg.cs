@@ -102,6 +102,18 @@ public static class FFmpeg
         return d;
     }
 
+    /// <summary>Szerokość i wysokość pierwszego strumienia wideo (null, gdy nie da się odczytać).</summary>
+    public static async Task<(int W, int H)?> GetVideoSizeAsync(string file, CancellationToken ct = default)
+    {
+        var r = await RunAsync(FfprobePath!, new[]
+        {
+            "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", file
+        }, ct);
+        var parts = r.StdOut.Trim().Split('x');
+        if (r.ExitCode == 0 && parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h)) return (w, h);
+        return null;
+    }
+
     public static async Task<bool> HasAudioAsync(string file, CancellationToken ct = default)
     {
         var r = await RunAsync(FfprobePath!, new[]

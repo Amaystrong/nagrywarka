@@ -63,6 +63,8 @@ public partial class EditorWindow : Window
         };
         Player.MediaEnded += (_, _) => { PausePlayback(); SeekTo(Timeline.Start); };
 
+        SetupDrawing();
+
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
         PreviewKeyDown += OnKey;
@@ -75,6 +77,12 @@ public partial class EditorWindow : Window
         {
             var duration = await FFmpeg.GetDurationAsync(_recording);
             Timeline.Duration = duration;
+            AnnTrack.Duration = duration;
+            if (await FFmpeg.GetVideoSizeAsync(_recording) is { } size)
+            {
+                _videoW = size.W; _videoH = size.H;
+                Annotations.VideoSize = new Size(size.W, size.H);
+            }
             UpdateRangeText();
         }
         catch (Exception ex)
@@ -108,11 +116,13 @@ public partial class EditorWindow : Window
             }
         }
         TimeText.Text = $"{Fmt(Timeline.Position)} / {Fmt(Timeline.Duration)}";
+        Annotations.Time = Timeline.Position;
     }
 
     private void SeekTo(double t)
     {
         Timeline.Position = t;
+        Annotations.Time = Timeline.Position;
         if (_mediaReady) Player.Position = TimeSpan.FromSeconds(t);
         TimeText.Text = $"{Fmt(t)} / {Fmt(Timeline.Duration)}";
     }
@@ -142,8 +152,11 @@ public partial class EditorWindow : Window
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox) return;
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { Undo(); e.Handled = true; return; }
         switch (e.Key)
         {
+            case Key.Delete: DeleteSelected(); e.Handled = true; break;
+            case Key.Escape when Annotations.Tool != null: SetTool(null); e.Handled = true; break;
             case Key.Space: TogglePlay(); e.Handled = true; break;
             case Key.Enter: if (ConvertButton.IsEnabled && _cts == null) _ = ConvertAsync(); e.Handled = true; break;
             case Key.I: Timeline.SetStart(Timeline.Position); e.Handled = true; break;
@@ -151,6 +164,180 @@ public partial class EditorWindow : Window
             case Key.Left: PausePlayback(); SeekTo(Math.Max(0, Timeline.Position - 1)); e.Handled = true; break;
             case Key.Right: PausePlayback(); SeekTo(Math.Min(Timeline.Duration, Timeline.Position + 1)); e.Handled = true; break;
         }
+    }
+
+    // ---------- rysowanie (strzałki / ramki) ----------
+
+    private readonly List<Annotation> _ann = new();
+    private readonly Stack<List<Annotation>> _undo = new();
+    private int _videoW = 1920, _videoH = 1080;
+    private RegionSelector.BarToggle? _toolSelect, _toolArrow, _toolBox;
+    private ComboBox? _thicknessBox;
+    private readonly List<Button> _swatches = new();
+
+    private static readonly (string Name, Color Color)[] DrawColors =
+    {
+        ("Czerwony", Color.FromRgb(0xFF, 0x3B, 0x3B)), ("Żółty", Color.FromRgb(0xFF, 0xD4, 0x00)),
+        ("Zielony", Color.FromRgb(0x3B, 0xD1, 0x6F)), ("Niebieski", Color.FromRgb(0x3E, 0xA6, 0xFF)), ("Biały", Colors.White),
+    };
+
+    private void SetupDrawing()
+    {
+        Annotations.Items = _ann;
+        AnnTrack.Items = _ann;
+        Annotations.NewTimes = () =>
+        {
+            double s = Math.Clamp(Timeline.Position, 0, Math.Max(0, Timeline.Duration - 0.2));
+            return (s, Math.Min(Timeline.Duration, s + 3)); // domyślnie 3 s od pozycji odtwarzania
+        };
+        Annotations.BeforeChange += PushUndo;
+        AnnTrack.BeforeChange += PushUndo;
+        Annotations.Changed += AnnotationsChanged;
+        AnnTrack.Changed += AnnotationsChanged;
+        Annotations.SelectionChanged += () => { AnnTrack.Selected = Annotations.Selected; AnnTrack.Refresh(); };
+        AnnTrack.SelectRequested += a =>
+        {
+            Annotations.Select(a);
+            // zaznaczony rysunek poza bieżącym czasem → przewiń do jego początku, żeby był widoczny
+            if (a != null && !a.VisibleAt(Timeline.Position)) { PausePlayback(); SeekTo(a.Start); }
+        };
+        BuildDrawToolbar();
+    }
+
+    private void BuildDrawToolbar()
+    {
+        var res = Application.Current.Resources;
+        DrawToolbar.Children.Add(new TextBlock { Text = "Rysuj:", Foreground = (Brush)res["SubtextBrush"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) });
+        _toolSelect = new RegionSelector.BarToggle { ShowSlash = false };
+        _toolArrow = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolBox = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolSelect.Click += (_, _) => SetTool(null);
+        _toolArrow.Click += (_, _) => SetTool(AnnotationKind.Arrow);
+        _toolBox.Click += (_, _) => SetTool(AnnotationKind.Box);
+        DrawToolbar.Children.Add(_toolSelect);
+        DrawToolbar.Children.Add(_toolArrow);
+        DrawToolbar.Children.Add(_toolBox);
+        DrawToolbar.Children.Add(Separator());
+
+        foreach (var (name, color) in DrawColors)
+        {
+            var b = new Button { Width = 22, Height = 22, Margin = new Thickness(0, 0, 6, 0), ToolTip = name, Cursor = Cursors.Hand, Tag = color, Focusable = false };
+            b.Click += (_, _) => SetColor(color);
+            _swatches.Add(b);
+            DrawToolbar.Children.Add(b);
+        }
+        DrawToolbar.Children.Add(Separator());
+
+        _thicknessBox = new ComboBox { Width = 110, Height = 32, Margin = new Thickness(0), Focusable = false, ToolTip = "Grubość linii" };
+        MainWindow.Fill(_thicknessBox, new[] { ("Cienka", 4.0), ("Średnia", 7.0), ("Gruba", 11.0) }, 7.0);
+        _thicknessBox.SelectionChanged += (_, _) =>
+        {
+            var th = MainWindow.Selected(_thicknessBox, 7.0);
+            Annotations.CurrentThickness = th;
+            if (Annotations.Selected is { } s && Math.Abs(s.Thickness - th) > 0.01) { PushUndo(); s.Thickness = th; AnnotationsChanged(); }
+        };
+        DrawToolbar.Children.Add(_thicknessBox);
+        DrawToolbar.Children.Add(Separator());
+
+        var undo = new Button { Style = (Style)res["IconButton"], Content = "", Width = 34, Height = 32, ToolTip = "Cofnij (Ctrl+Z)", Focusable = false };
+        undo.Click += (_, _) => Undo();
+        var del = new Button { Style = (Style)res["IconButton"], Content = "", Width = 34, Height = 32, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Usuń zaznaczony rysunek (Delete)", Focusable = false };
+        del.Click += (_, _) => DeleteSelected();
+        DrawToolbar.Children.Add(undo);
+        DrawToolbar.Children.Add(del);
+
+        SetTool(null);
+        SetColor(DrawColors[0].Color);
+    }
+
+    /// <summary>Do zrzutu ekranu: przykładowe rysunki.</summary>
+    internal void TestAddAnnotations()
+    {
+        _ann.Add(new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(_videoW * 0.18, _videoH * 0.25), P2 = new Point(_videoW * 0.42, _videoH * 0.5), Start = 0, End = 3 });
+        _ann.Add(new Annotation { Kind = AnnotationKind.Box, P1 = new Point(_videoW * 0.55, _videoH * 0.2), P2 = new Point(_videoW * 0.85, _videoH * 0.62), Color = DrawColors[1].Color, Start = 0, End = 5 });
+        _ann.Add(new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(_videoW * 0.7, _videoH * 0.85), P2 = new Point(_videoW * 0.6, _videoH * 0.68), Color = DrawColors[2].Color, Thickness = 11, Start = 6, End = 9 });
+        Annotations.Select(_ann[1]);
+        AnnotationsChanged();
+    }
+
+    private static Border Separator() => new()
+    {
+        Width = 1, Height = 22, Margin = new Thickness(10, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center,
+        Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
+    };
+
+    private void SetTool(AnnotationKind? tool)
+    {
+        Annotations.Tool = tool;
+        _toolSelect?.Set("", tool == null, "Zaznaczanie i przesuwanie rysunków");
+        _toolArrow?.Set("", tool == AnnotationKind.Arrow, "Strzałka – przeciągnij na podglądzie");
+        _toolBox?.Set("", tool == AnnotationKind.Box, "Ramka – przeciągnij na podglądzie");
+        if (tool != null) PausePlayback();
+    }
+
+    private void SetColor(Color color)
+    {
+        Annotations.CurrentColor = color;
+        foreach (var b in _swatches)
+        {
+            var c = (Color)b.Tag;
+            var t = new ControlTemplate(typeof(Button));
+            var e = new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));
+            e.SetValue(System.Windows.Shapes.Shape.FillProperty, new SolidColorBrush(c));
+            bool sel = c == color;
+            e.SetValue(System.Windows.Shapes.Shape.StrokeProperty, sel ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)));
+            e.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, sel ? 3.0 : 1.0);
+            t.VisualTree = e;
+            b.Template = t;
+        }
+        if (Annotations.Selected is { } s && s.Color != color) { PushUndo(); s.Color = color; AnnotationsChanged(); }
+    }
+
+    private void PushUndo()
+    {
+        _undo.Push(_ann.Select(a => a.Clone()).ToList());
+        if (_undo.Count > 100) { var keep = _undo.Take(100).Reverse().ToList(); _undo.Clear(); foreach (var k in keep) _undo.Push(k); }
+    }
+
+    private void Undo()
+    {
+        if (_undo.Count == 0) return;
+        var prev = _undo.Pop();
+        _ann.Clear();
+        _ann.AddRange(prev);
+        Annotations.Select(null);
+        AnnotationsChanged();
+    }
+
+    private void DeleteSelected()
+    {
+        if (Annotations.Selected is not { } s) return;
+        PushUndo();
+        _ann.Remove(s);
+        Annotations.Select(null);
+        AnnotationsChanged();
+    }
+
+    private void AnnotationsChanged()
+    {
+        Annotations.Refresh();
+        AnnTrack.Selected = Annotations.Selected;
+        AnnTrack.Refresh();
+        MarkStale();
+    }
+
+    /// <summary>Rysunki jako przezroczyste PNG (rozdzielczość źródła) do nałożenia przy konwersji.</summary>
+    private List<OverlayImage> ExportAnnotations()
+    {
+        var list = new List<OverlayImage>();
+        for (int i = 0; i < _ann.Count; i++)
+        {
+            var a = _ann[i];
+            var png = Path.Combine(_sessionDir, $"rysunek_{i + 1}.png");
+            a.SavePng(png, _videoW, _videoH);
+            list.Add(new OverlayImage(png, a.Start, a.End));
+        }
+        return list;
     }
 
     // ---------- cel (karty) ----------
@@ -256,7 +443,8 @@ public partial class EditorWindow : Window
         var suffix = target switch { TargetPlatform.Discord => "_discord", TargetPlatform.Messenger => "_messenger", TargetPlatform.Custom => "_limit", _ => "" };
         var output = TempFiles.NewClipboardFile(suffix);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
-            _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target));
+            _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
+            ExportAnnotations());
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>

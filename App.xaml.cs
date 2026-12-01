@@ -91,6 +91,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-rysunki "folder" "plik.mp4" – konwersja z rysunkami (przycięcie + 1,5x) i sprawdzenie klatek
+        var drIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-rysunki", StringComparison.OrdinalIgnoreCase));
+        if (drIdx >= 0 && drIdx + 2 < e.Args.Length)
+        {
+            _ = TestDrawingsAsync(e.Args[drIdx + 1], e.Args[drIdx + 2]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -158,6 +166,8 @@ public partial class App : Application
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, ShowActivated = false,
             };
             ed.Show();
+            await Task.Delay(2000);
+            ed.TestAddAnnotations();
             _ = DarkDialog.ShowAsync(null, $"Masz najnowszą wersję ({Updater.Current}).", "Nagrywarka – aktualizacje", DialogKind.Success);
             var dlg = Windows.OfType<DarkDialog>().First();
             dlg.Left = -6000;
@@ -297,6 +307,47 @@ public partial class App : Application
         catch (Exception ex) { report.AppendLine(ex.ToString()); }
         finally { if (session != null) TempFiles.DeleteSession(session); }
         File.WriteAllText(Path.Combine(dir, "efekty-test.txt"), report.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
+    private async Task TestDrawingsAsync(string dir, string video)
+    {
+        Directory.CreateDirectory(dir);
+        var log = new System.Text.StringBuilder();
+        try
+        {
+            var size = await FFmpeg.GetVideoSizeAsync(video) ?? (1920, 1080);
+            var red = System.Windows.Media.Color.FromRgb(0xFF, 0x3B, 0x3B);
+            var yellow = System.Windows.Media.Color.FromRgb(0xFF, 0xD4, 0x00);
+            var arrow = new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(300, 300), P2 = new Point(900, 600), Color = red, Thickness = 11, Start = 5, End = 9 };
+            var box = new Annotation { Kind = AnnotationKind.Box, P1 = new Point(1100, 200), P2 = new Point(1600, 700), Color = yellow, Thickness = 11, Start = 12, End = 16 };
+            var a1 = Path.Combine(dir, "strzalka.png"); arrow.SavePng(a1, size.Item1, size.Item2);
+            var b1 = Path.Combine(dir, "ramka.png"); box.SavePng(b1, size.Item1, size.Item2);
+            var overlays = new List<OverlayImage> { new(a1, arrow.Start, arrow.End), new(b1, box.Start, box.End) };
+
+            foreach (var (maxH, label) in new[] { (0, "oryg"), (720, "720p") })
+            {
+                var outFile = Path.Combine(dir, $"wynik-{label}.mp4");
+                var req = new ConvertRequest(video, outFile, 4, 20, TargetPlatform.NoLimit, VideoCodec.H264, false, "30", maxH, 1.5, null, overlays);
+                await VideoConverter.ConvertAsync(req, new Progress<ConvertProgress>(_ => { }), CancellationToken.None);
+                double sc = maxH == 0 ? 1 : 720.0 / size.Item2;
+                // czasy wyjściowe: (źródło − 4) / 1,5 → strzałka 0,67–3,33 s, ramka 5,33–8,0 s
+                foreach (var (t, expectArrow, expectBox) in new[] { (2.0, true, false), (4.3, false, false), (6.5, false, true) })
+                {
+                    var png = Path.Combine(dir, $"klatka-{label}-{t:0.0}.png");
+                    await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-loglevel", "error", "-ss", FFmpeg.Inv(t), "-i", outFile, "-frames:v", "1", png });
+                    using var bmp = new System.Drawing.Bitmap(png);
+                    var pa = bmp.GetPixel((int)(600 * sc), (int)(450 * sc));
+                    var pb = bmp.GetPixel((int)(1100 * sc), (int)(450 * sc));
+                    bool isRed = pa.R > 200 && pa.G < 110 && pa.B < 110;
+                    bool isYellow = pb.R > 200 && pb.G > 170 && pb.B < 90;
+                    log.AppendLine($"[{label}] t={t:0.0}s  strzałka: {(isRed ? "jest" : "brak")} (oczekiwano {(expectArrow ? "jest" : "brak")})  ramka: {(isYellow ? "jest" : "brak")} (oczekiwano {(expectBox ? "jest" : "brak")})  {(isRed == expectArrow && isYellow == expectBox ? "OK" : "BŁĄD")}");
+                }
+            }
+        }
+        catch (Exception ex) { log.AppendLine(ex.ToString()); }
+        File.WriteAllText(Path.Combine(dir, "rysunki-test.txt"), log.ToString());
         _tray?.Dispose();
         Environment.Exit(0);
     }

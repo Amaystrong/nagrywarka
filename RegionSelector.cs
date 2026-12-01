@@ -568,6 +568,8 @@ public static class RegionSelector
         private readonly TextBlock _glyph;
         private readonly Line _slash;
         public bool IsOn { get; private set; }
+        /// <summary>false = bez ukośnej kreski w stanie wył. (np. narzędzia rysowania – to wybór, nie wyłączenie).</summary>
+        public bool ShowSlash { get; set; } = true;
 
         public BarToggle()
         {
@@ -602,7 +604,7 @@ public static class RegionSelector
         {
             _glyph.Text = glyph;
             ToolTip = tooltip;
-            _slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            _slash.Visibility = on || !ShowSlash ? Visibility.Collapsed : Visibility.Visible;
             var d = TimeSpan.FromMilliseconds(IsOn == on && _glyph.Text.Length > 0 && IsLoaded ? 0 : 120);
             IsOn = on;
             _bg.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(on ? OnBg : OffBg, d));

@@ -42,7 +42,11 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
-6. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
+6. **Strzałki i ramki** (pasek „Rysuj” nad podglądem): wybierz Strzałkę albo Ramkę, kolor i grubość, przeciągnij na podglądzie.
+   Każdy rysunek jest widoczny 3 s od miejsca odtwarzania – jego czas zmienisz, przeciągając końce kolorowego paska pod osią.
+   Kliknięcie rysunku (narzędzie strzałki-kursora) zaznacza go: przesuwanie, uchwyty do zmiany rozmiaru, Delete usuwa, Ctrl+Z cofa.
+   Przy konwersji rysunki są wtapiane w film (uwzględnia przycięcie, prędkość i zmianę rozdzielczości).
+7. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
    → Ctrl+V w Discordzie lub Messengerze.
    „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.
 
