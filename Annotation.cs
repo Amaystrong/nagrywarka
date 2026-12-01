@@ -1,14 +1,16 @@
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Nagrywarka;
 
-public enum AnnotationKind { Arrow, Box }
+public enum AnnotationKind { Arrow, Box, Text }
 
 /// <summary>
-/// Rysunek na nagraniu (strzałka / ramka). Współrzędne w pikselach WIDEO (niezależne od rozmiaru okna),
+/// Rysunek na nagraniu (strzałka / ramka / tekst). Współrzędne w pikselach WIDEO (niezależne od rozmiaru okna),
 /// czasy w sekundach osi źródłowego nagrania (przed przycięciem i przyspieszeniem).
+/// Tekst: P1 = lewy górny róg, rozmiar wynika z treści, czcionki i wielkości.
 /// </summary>
 public sealed class Annotation
 {
@@ -21,11 +23,43 @@ public sealed class Annotation
     public double Start { get; set; }
     public double End { get; set; }
 
+    // tekst
+    public string Text { get; set; } = "";
+    /// <summary>"Montserrat" albo "Segoe".</summary>
+    public string Font { get; set; } = "Montserrat";
+    /// <summary>Wysokość liter jako część wysokości filmu (Mały 0,045 / Średni 0,065 / Duży 0,09).</summary>
+    public double TextSize { get; set; } = 0.065;
+    /// <summary>Zaokrąglone ciemne tło pod tekstem.</summary>
+    public bool TextBackground { get; set; }
+
     public Annotation Clone() => (Annotation)MemberwiseClone();
 
     public bool VisibleAt(double t) => t >= Start - 0.001 && t <= End + 0.001;
 
-    public Rect Bounds => new(P1, P2);
+    // ---------- czcionki ----------
+
+    private static readonly FontFamily Montserrat = new(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Montserrat");
+    private static readonly FontFamily Segoe = new("Segoe UI");
+
+    private Typeface Typeface => Font == "Segoe"
+        ? new Typeface(Segoe, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal)
+        : new Typeface(Montserrat, FontStyles.Normal, FontWeights.ExtraBold, FontStretches.Normal);
+
+    private FormattedText Formatted(double videoHeight, double pixelsPerDip = 1) =>
+        new(string.IsNullOrEmpty(Text) ? " " : Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Typeface,
+            Math.Max(8, TextSize * videoHeight), new SolidColorBrush(Color), pixelsPerDip);
+
+    /// <summary>Margines tła tekstu (w pikselach wideo).</summary>
+    private double TextPad(double videoHeight) => TextSize * videoHeight * 0.35;
+
+    /// <summary>Prostokąt rysunku w pikselach wideo (dla tekstu – razem z tłem).</summary>
+    public Rect Bounds(double videoHeight)
+    {
+        if (Kind != AnnotationKind.Text) return new Rect(P1, P2);
+        var ft = Formatted(videoHeight);
+        double pad = TextPad(videoHeight);
+        return new Rect(P1.X, P1.Y, ft.WidthIncludingTrailingWhitespace + 2 * pad, ft.Height + 2 * pad);
+    }
 
     // ---------- rysowanie (podgląd i eksport do PNG) ----------
 
@@ -38,12 +72,19 @@ public sealed class Annotation
     /// </summary>
     public void Draw(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight)
     {
-        double th = ThicknessPx(videoHeight) * scale;
-        var a = map(P1);
-        var b = map(P2);
         var outline = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0));
         var fill = new SolidColorBrush(Color);
 
+        if (Kind == AnnotationKind.Text)
+        {
+            DrawText(dc, map, scale, videoHeight);
+            return;
+        }
+
+        // w małym podglądzie linia nie może być cieńsza niż ~2,5 px – inaczej rysunek „znika”
+        double th = Math.Max(scale < 1 ? 2.5 : 0, ThicknessPx(videoHeight) * scale);
+        var a = map(P1);
+        var b = map(P2);
         if (Kind == AnnotationKind.Box)
         {
             var r = new Rect(a, b);
@@ -59,6 +100,30 @@ public sealed class Annotation
         dc.DrawLine(new Pen(outline, th + Math.Max(2, th * 0.6)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, a, geo.Value.LineEnd);
         dc.DrawLine(new Pen(fill, th) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, a, geo.Value.LineEnd);
         dc.DrawGeometry(fill, new Pen(fill, 1) { LineJoin = PenLineJoin.Round }, geo.Value.Head);
+    }
+
+    /// <summary>Tekst: kolor z ciemnym obrysem (czytelny na każdym tle), opcjonalnie na zaokrąglonym ciemnym tle.</summary>
+    private void DrawText(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight)
+    {
+        var ft = Formatted(videoHeight);
+        double pad = TextPad(videoHeight);
+        var bounds = Bounds(videoHeight);
+        if (TextBackground)
+        {
+            var r = new Rect(map(bounds.TopLeft), map(bounds.BottomRight));
+            double rad = pad * scale * 0.9;
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(200, 0x14, 0x14, 0x18)), null, r, rad, rad);
+        }
+        var geo = ft.BuildGeometry(new Point(0, 0));
+        var tg = new TransformGroup();
+        tg.Children.Add(new ScaleTransform(scale, scale));
+        var origin = map(new Point(P1.X + pad, P1.Y + pad));
+        tg.Children.Add(new TranslateTransform(origin.X, origin.Y));
+        geo.Transform = tg;
+        double stroke = Math.Max(1.5, TextSize * videoHeight * 0.14 * scale);
+        if (!TextBackground)
+            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), stroke) { LineJoin = PenLineJoin.Round }, geo);
+        dc.DrawGeometry(new SolidColorBrush(Color), null, geo);
     }
 
     /// <summary>Linia skrócona o grot + wypełniony trójkątny grot w punkcie końcowym.</summary>
@@ -83,12 +148,20 @@ public sealed class Annotation
         return (b - v * (headLen * 0.8), head);
     }
 
-    /// <summary>Czy punkt (w pikselach wideo) trafia w rysunek (z tolerancją).</summary>
-    public bool HitTest(Point p, double tolerance)
+    /// <summary>
+    /// Czy punkt (w pikselach wideo) trafia w rysunek: linia strzałki / krawędź ramki z tolerancją,
+    /// tekst – cały prostokąt.
+    /// </summary>
+    public bool HitTest(Point p, double tolerance, double videoHeight)
     {
+        var r = Bounds(videoHeight);
+        if (Kind == AnnotationKind.Text)
+        {
+            r.Inflate(tolerance * 0.5, tolerance * 0.5);
+            return r.Contains(p);
+        }
         if (Kind == AnnotationKind.Box)
         {
-            var r = Bounds;
             var outer = r; outer.Inflate(tolerance, tolerance);
             var inner = r; inner.Inflate(-tolerance, -tolerance);
             return outer.Contains(p) && (inner.IsEmpty || !inner.Contains(p));

@@ -28,7 +28,7 @@
 
                 <!-- Pasek rysowania + podgląd -->
                 <DockPanel Grid.Row="0">
-                <StackPanel x:Name="DrawToolbar" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8"/>
+                <WrapPanel x:Name="DrawToolbar" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8"/>
                 <Border Background="Black" CornerRadius="8" ClipToBounds="True" MinHeight="200">
                     <Grid>
                         <StackPanel x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -41,6 +41,12 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"
                                    Text="Podgląd niedostępny w tym systemie, ale przycinanie i konwersja działają normalnie."/>
                         <local:AnnotationLayer x:Name="Annotations"/>
+                        <Canvas x:Name="TextEditCanvas">
+                            <TextBox x:Name="TextEditor" Visibility="Collapsed" MinWidth="160" AcceptsReturn="False" FontSize="18"
+                                     Background="#E6161718" Foreground="White" BorderBrush="{StaticResource AccentBrush}"
+                                     PreviewKeyDown="TextEditor_PreviewKeyDown" LostKeyboardFocus="TextEditor_LostFocus"
+                                     ToolTip="Enter = gotowe, Shift+Enter = nowa linia, Esc = anuluj"/>
+                        </Canvas>
                     </Grid>
                 </Border>
                 </DockPanel>

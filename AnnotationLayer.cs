@@ -1,29 +1,38 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Nagrywarka;
 
 /// <summary>
-/// Warstwa rysunków nad podglądem nagrania: rysowanie (strzałka / ramka), zaznaczanie, przesuwanie, zmiana rozmiaru.
-/// Pokazuje tylko rysunki widoczne w bieżącym czasie. Współrzędne przelicza na piksele wideo (Stretch=Uniform).
+/// Warstwa rysunków nad podglądem nagrania: rysowanie (strzałka / ramka / tekst), zaznaczanie, przesuwanie
+/// (za linię / krawędź – przy KAŻDYM narzędziu), zmiana rozmiaru uchwytami. Pokazuje tylko rysunki widoczne
+/// w bieżącym czasie. Współrzędne przelicza na piksele wideo (podgląd ma Stretch=Uniform).
 /// </summary>
 public sealed class AnnotationLayer : FrameworkElement
 {
-    private const double HandleSize = 9;
+    private const double HandleSize = 10;
+    private const double EdgeTolerance = 8; // px ekranu wokół linii / krawędzi
 
     public List<Annotation> Items { get; set; } = new();
     public Size VideoSize { get; set; } = new(1920, 1080);
-    /// <summary>null = narzędzie zaznaczania.</summary>
+    /// <summary>null = narzędzie zaznaczania (kursor).</summary>
     public AnnotationKind? Tool { get; set; }
     public Color CurrentColor { get; set; } = Color.FromRgb(0xFF, 0x3B, 0x3B);
     public double CurrentThickness { get; set; } = 7;
+    public string CurrentFont { get; set; } = "Montserrat";
+    public double CurrentTextSize { get; set; } = 0.065;
+    public bool CurrentTextBackground { get; set; }
     public Annotation? Selected { get; private set; }
 
     /// <summary>Wywoływane przed każdą zmianą (do „Cofnij”).</summary>
     public event Action? BeforeChange;
     public event Action? Changed;
     public event Action? SelectionChanged;
+    /// <summary>Edycja tekstu w miejscu (rysunek, czy to nowy tekst).</summary>
+    public event Action<Annotation, bool>? TextEditRequested;
+    /// <summary>Podpowiedź dla użytkownika (np. „przeciągnij, aby narysować”).</summary>
+    public event Action<string>? Hint;
     /// <summary>Czas widoczności nowego rysunku (start, koniec).</summary>
     public Func<(double Start, double End)> NewTimes { get; set; } = () => (0, 3);
 
@@ -44,6 +53,8 @@ public sealed class AnnotationLayer : FrameworkElement
     {
         Focusable = false;
         ClipToBounds = true;
+        IsHitTestVisible = true;
+        SizeChanged += (_, _) => InvalidateVisual();
     }
 
     public void Select(Annotation? a)
@@ -65,38 +76,82 @@ public sealed class AnnotationLayer : FrameworkElement
         Math.Clamp((s.X - Offset.X) / Scale, 0, VideoSize.Width),
         Math.Clamp((s.Y - Offset.Y) / Scale, 0, VideoSize.Height));
 
+    /// <summary>Prostokąt rysunku we współrzędnych tej warstwy (np. do ustawienia pola edycji tekstu).</summary>
+    public Rect ScreenRect(Annotation a)
+    {
+        var b = a.Bounds(VideoSize.Height);
+        return new Rect(ToScreen(b.TopLeft), ToScreen(b.BottomRight));
+    }
+
+    public double ScreenScale => Scale;
+    public Point VideoToLayer(Point v) => ToScreen(v);
+
     // ---------- rysowanie ----------
 
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight)); // łapie mysz
-        if (Scale <= 0 || double.IsNaN(Scale)) return;
+        // przezroczyste tło na całej powierzchni – bez niego kliknięcia „przelatywałyby” do podglądu
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) return;
         foreach (var a in Items)
             if (a.VisibleAt(_time) || a == Selected && _drag != Drag.None)
                 a.Draw(dc, ToScreen, Scale, VideoSize.Height);
 
         if (Selected is { } s && (s.VisibleAt(_time) || _drag != Drag.None))
         {
-            var pen = new Pen(new SolidColorBrush(Color.FromRgb(0x16, 0x17, 0x1C)), 1);
+            var dark = new SolidColorBrush(Color.FromRgb(0x16, 0x17, 0x1C));
+            var r = ScreenRect(s);
+            if (s.Kind != AnnotationKind.Arrow)
+            {
+                var rr = r; rr.Inflate(3, 3);
+                dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(160, 255, 255, 255)), 1) { DashStyle = DashStyles.Dash }, rr);
+            }
             foreach (var h in Handles(s))
             {
                 var c = ToScreen(h);
-                dc.DrawRectangle(Brushes.White, pen, new Rect(c.X - HandleSize / 2, c.Y - HandleSize / 2, HandleSize, HandleSize));
-            }
-            if (s.Kind == AnnotationKind.Box)
-            {
-                var r = new Rect(ToScreen(s.P1), ToScreen(s.P2));
-                dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)), 1) { DashStyle = DashStyles.Dash }, r);
+                dc.DrawRectangle(Brushes.White, new Pen(dark, 1), new Rect(c.X - HandleSize / 2, c.Y - HandleSize / 2, HandleSize, HandleSize));
             }
         }
     }
 
-    /// <summary>Uchwyty: strzałka – początek i koniec; ramka – 4 rogi (LG, PG, PD, LD).</summary>
-    private static Point[] Handles(Annotation a)
+    /// <summary>Uchwyty zmiany rozmiaru: strzałka – początek i koniec; ramka – 4 rogi (LG, PG, PD, LD); tekst – brak.</summary>
+    private Point[] Handles(Annotation a)
     {
         if (a.Kind == AnnotationKind.Arrow) return new[] { a.P1, a.P2 };
-        var r = a.Bounds;
+        if (a.Kind == AnnotationKind.Text) return Array.Empty<Point>();
+        var r = a.Bounds(VideoSize.Height);
         return new[] { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft };
+    }
+
+    private int HandleAt(Point screen)
+    {
+        if (Selected is not { } sel || !sel.VisibleAt(_time)) return -1;
+        var hs = Handles(sel);
+        for (int i = 0; i < hs.Length; i++)
+            if ((ToScreen(hs[i]) - screen).Length <= HandleSize) return i;
+        return -1;
+    }
+
+    /// <summary>Najwyżej leżący widoczny rysunek, którego linię / krawędź (tekst: cały) trafia punkt.</summary>
+    private Annotation? ItemAt(Point screen)
+    {
+        var v = ToVideo(screen);
+        double tol = EdgeTolerance / Scale;
+        return Items.LastOrDefault(a => a.VisibleAt(_time) &&
+            a.HitTest(v, Math.Max(tol, a.ThicknessPx(VideoSize.Height) / 2 + tol * 0.5), VideoSize.Height));
+    }
+
+    private Cursor HandleCursor(int i)
+    {
+        if (Selected?.Kind == AnnotationKind.Box) return i is 0 or 2 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+        if (Selected is { } a)
+        {
+            var d = a.P2 - a.P1;
+            double ang = Math.Abs(Math.Atan2(d.Y, d.X) * 180 / Math.PI) % 180;
+            return ang < 22.5 || ang > 157.5 ? Cursors.SizeWE : ang < 67.5 ? (d.X * d.Y > 0 ? Cursors.SizeNWSE : Cursors.SizeNESW)
+                 : ang < 112.5 ? Cursors.SizeNS : (d.X * d.Y > 0 ? Cursors.SizeNWSE : Cursors.SizeNESW);
+        }
+        return Cursors.SizeAll;
     }
 
     // ---------- mysz ----------
@@ -104,45 +159,62 @@ public sealed class AnnotationLayer : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        if (Scale <= 0 || double.IsNaN(Scale)) return;
         var screen = e.GetPosition(this);
         var v = ToVideo(screen);
-        double tol = 8 / Scale;
+        e.Handled = true;
 
-        // uchwyt zaznaczonego rysunku
-        if (Selected is { } sel && sel.VisibleAt(_time))
+        // 1) uchwyt zaznaczonego rysunku – zmiana rozmiaru (przy każdym narzędziu)
+        int h = HandleAt(screen);
+        if (h >= 0)
         {
-            var hs = Handles(sel);
-            for (int i = 0; i < hs.Length; i++)
-                if ((ToScreen(hs[i]) - screen).Length <= HandleSize)
-                {
-                    StartDrag(Drag.Handle, v, sel);
-                    _handle = i;
-                    e.Handled = true;
-                    return;
-                }
-        }
-
-        if (Tool is { } kind)
-        {
-            BeforeChange?.Invoke();
-            var (start, end) = NewTimes();
-            var a = new Annotation { Kind = kind, P1 = v, P2 = v, Color = CurrentColor, Thickness = CurrentThickness, Start = start, End = end };
-            Items.Add(a);
-            Selected = a;
-            SelectionChanged?.Invoke();
-            _drag = Drag.Drawing;
-            _downVideo = v;
-            CaptureMouse();
-            InvalidateVisual();
-            e.Handled = true;
+            StartDrag(Drag.Handle, v, Selected!);
+            _handle = h;
             return;
         }
 
-        // zaznaczanie: najwyżej leżący widoczny rysunek pod kursorem
-        var hit = Items.LastOrDefault(a => a.VisibleAt(_time) && a.HitTest(v, Math.Max(tol, a.ThicknessPx(VideoSize.Height))));
-        Select(hit);
-        if (hit != null) StartDrag(Drag.Moving, v, hit);
-        e.Handled = true;
+        // 2) linia / krawędź / tekst istniejącego rysunku – zaznacz i przesuwaj (przy każdym narzędziu);
+        //    podwójne kliknięcie w tekst – edycja
+        var hit = ItemAt(screen);
+        if (hit != null)
+        {
+            Select(hit);
+            if (e.ClickCount == 2 && hit.Kind == AnnotationKind.Text)
+            {
+                Dispatcher.BeginInvoke(() => TextEditRequested?.Invoke(hit, false), System.Windows.Threading.DispatcherPriority.Input);
+                return;
+            }
+            StartDrag(Drag.Moving, v, hit);
+            return;
+        }
+
+        // 3) puste miejsce: narzędzie rysowania tworzy nowy rysunek, kursor odznacza
+        if (Tool is not { } kind)
+        {
+            Select(null);
+            return;
+        }
+        BeforeChange?.Invoke();
+        var (start, end) = NewTimes();
+        var a = new Annotation
+        {
+            Kind = kind, P1 = v, P2 = v, Color = CurrentColor, Thickness = CurrentThickness, Start = start, End = end,
+            Font = CurrentFont, TextSize = CurrentTextSize, TextBackground = CurrentTextBackground,
+        };
+        Items.Add(a);
+        Selected = a;
+        SelectionChanged?.Invoke();
+        if (kind == AnnotationKind.Text)
+        {
+            InvalidateVisual();
+            // edycję otwieramy po zakończeniu obsługi kliknięcia – inaczej puszczenie przycisku zabiera fokus polu tekstu
+            Dispatcher.BeginInvoke(() => TextEditRequested?.Invoke(a, true), System.Windows.Threading.DispatcherPriority.Input);
+            return;
+        }
+        _drag = Drag.Drawing;
+        _downVideo = v;
+        CaptureMouse();
+        InvalidateVisual();
     }
 
     private void StartDrag(Drag d, Point v, Annotation a)
@@ -158,15 +230,17 @@ public sealed class AnnotationLayer : FrameworkElement
     {
         base.OnMouseMove(e);
         var screen = e.GetPosition(this);
-        var v = ToVideo(screen);
         if (_drag == Drag.None)
         {
-            Cursor = Tool != null ? Cursors.Cross
-                : Selected is { } s && s.VisibleAt(_time) && Handles(s).Any(h => (ToScreen(h) - screen).Length <= HandleSize) ? Cursors.SizeAll
-                : Items.Any(a => a.VisibleAt(_time) && a.HitTest(v, Math.Max(8 / Scale, a.ThicknessPx(VideoSize.Height)))) ? Cursors.Hand
+            int h = HandleAt(screen);
+            Cursor = h >= 0 ? HandleCursor(h)
+                : ItemAt(screen) != null ? Cursors.SizeAll       // przesuwanie za linię / krawędź
+                : Tool == AnnotationKind.Text ? Cursors.IBeam
+                : Tool != null ? Cursors.Cross
                 : Cursors.Arrow;
             return;
         }
+        var v = ToVideo(screen);
         var sel = Selected;
         if (sel == null) return;
         switch (_drag)
@@ -177,9 +251,9 @@ public sealed class AnnotationLayer : FrameworkElement
             case Drag.Moving when _orig != null:
             {
                 var d = v - _downVideo;
-                var r = _orig.Bounds;
-                d.X = Math.Clamp(d.X, -r.Left, VideoSize.Width - r.Right);
-                d.Y = Math.Clamp(d.Y, -r.Top, VideoSize.Height - r.Bottom);
+                var r = _orig.Bounds(VideoSize.Height);
+                d.X = Math.Clamp(d.X, -r.Left, Math.Max(-r.Left, VideoSize.Width - r.Right));
+                d.Y = Math.Clamp(d.Y, -r.Top, Math.Max(-r.Top, VideoSize.Height - r.Bottom));
                 sel.P1 = _orig.P1 + d;
                 sel.P2 = _orig.P2 + d;
                 break;
@@ -189,12 +263,11 @@ public sealed class AnnotationLayer : FrameworkElement
                 {
                     if (_handle == 0) sel.P1 = v; else sel.P2 = v;
                 }
-                else
+                else if (sel.Kind == AnnotationKind.Box)
                 {
-                    var r = _orig.Bounds;
+                    var r = _orig.Bounds(VideoSize.Height);
                     // przeciwległy róg zostaje na miejscu
-                    var opposite = _handle switch { 0 => r.BottomRight, 1 => r.BottomLeft, 2 => r.TopLeft, _ => r.TopRight };
-                    sel.P1 = opposite;
+                    sel.P1 = _handle switch { 0 => r.BottomRight, 1 => r.BottomLeft, 2 => r.TopLeft, _ => r.TopRight };
                     sel.P2 = v;
                 }
                 break;
@@ -208,15 +281,18 @@ public sealed class AnnotationLayer : FrameworkElement
         if (_drag == Drag.None) return;
         ReleaseMouseCapture();
         var sel = Selected;
-        if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length < 6)
+        if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length * Scale < 6)
         {
             Items.Remove(sel); // za mały – to było tylko kliknięcie
             Selected = null;
             SelectionChanged?.Invoke();
+            Hint?.Invoke(sel.Kind == AnnotationKind.Arrow
+                ? "Strzałkę rysujesz przeciągnięciem: wciśnij przycisk myszy na początku i puść na końcu."
+                : "Ramkę rysujesz przeciągnięciem od jednego rogu do drugiego.");
         }
         else if (sel?.Kind == AnnotationKind.Box)
         {
-            var r = sel.Bounds; // ramka zawsze zapisana jako lewy-górny → prawy-dolny
+            var r = sel.Bounds(VideoSize.Height); // ramka zawsze jako lewy-górny → prawy-dolny
             sel.P1 = r.TopLeft;
             sel.P2 = r.BottomRight;
         }

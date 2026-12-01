@@ -99,6 +99,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-mysz "folder" "plik.mp4" – edytor + prawdziwe ruchy myszy i klawisze: rysowanie, przesuwanie, rozmiar, tekst
+        var msIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-mysz", StringComparison.OrdinalIgnoreCase));
+        if (msIdx >= 0 && msIdx + 2 < e.Args.Length)
+        {
+            _ = TestMouseDrawingAsync(e.Args[msIdx + 1], e.Args[msIdx + 2]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -324,7 +332,11 @@ public partial class App : Application
             var box = new Annotation { Kind = AnnotationKind.Box, P1 = new Point(1100, 200), P2 = new Point(1600, 700), Color = yellow, Thickness = 11, Start = 12, End = 16 };
             var a1 = Path.Combine(dir, "strzalka.png"); arrow.SavePng(a1, size.Item1, size.Item2);
             var b1 = Path.Combine(dir, "ramka.png"); box.SavePng(b1, size.Item1, size.Item2);
-            var overlays = new List<OverlayImage> { new(a1, arrow.Start, arrow.End), new(b1, box.Start, box.End) };
+            var t1 = new Annotation { Kind = AnnotationKind.Text, P1 = new Point(150, 760), Text = "Montserrat ExtraBold", Color = System.Windows.Media.Colors.White, Start = 5, End = 9 };
+            var t2 = new Annotation { Kind = AnnotationKind.Text, P1 = new Point(1000, 820), Text = "Segoe UI z tłem", Font = "Segoe", TextBackground = true, Color = yellow, Start = 12, End = 16 };
+            var c1 = Path.Combine(dir, "tekst1.png"); t1.SavePng(c1, size.Item1, size.Item2);
+            var c2 = Path.Combine(dir, "tekst2.png"); t2.SavePng(c2, size.Item1, size.Item2);
+            var overlays = new List<OverlayImage> { new(a1, arrow.Start, arrow.End), new(b1, box.Start, box.End), new(c1, t1.Start, t1.End), new(c2, t2.Start, t2.End) };
 
             foreach (var (maxH, label) in new[] { (0, "oryg"), (720, "720p") })
             {
@@ -348,6 +360,93 @@ public partial class App : Application
         }
         catch (Exception ex) { log.AppendLine(ex.ToString()); }
         File.WriteAllText(Path.Combine(dir, "rysunki-test.txt"), log.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
+    private async Task TestMouseDrawingAsync(string dir, string video)
+    {
+        Directory.CreateDirectory(dir);
+        var log = new System.Text.StringBuilder();
+        void L(string s) => log.AppendLine($"{DateTime.Now:HH:mm:ss.fff} {s}");
+        EditorWindow? ed = null;
+        try
+        {
+            var session = TempFiles.NewSession();
+            var copy = Path.Combine(session, "nagranie.mp4");
+            File.Copy(video, copy, true);
+            ed = new EditorWindow(copy, session, _main!.Settings);
+            ed.Show();
+            ed.Activate();
+            await Task.Delay(3000);
+            var probe = ed.TestProbe();
+            L($"edytor gotowy; rozmiar wideo {probe.VideoW}×{probe.VideoH}");
+
+            async Task Click(Point p) { Mouse(p); await Task.Delay(80); ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(60); ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(250); }
+            async Task DragTo(Point a, Point b)
+            {
+                Mouse(a); await Task.Delay(100);
+                ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(60);
+                for (int i = 1; i <= 15; i++) { Mouse(new Point(a.X + (b.X - a.X) * i / 15, a.Y + (b.Y - a.Y) * i / 15)); await Task.Delay(20); }
+                await Task.Delay(60);
+                ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(300);
+            }
+            static void Mouse(Point p) => ScreenGrab.SetCursorPos((int)Math.Round(p.X), (int)Math.Round(p.Y));
+            async Task Key(byte vk, bool shift = false)
+            {
+                if (shift) ScreenGrab.keybd_event(0x10, 0, 0, IntPtr.Zero);
+                ScreenGrab.keybd_event(vk, 0, 0, IntPtr.Zero); await Task.Delay(30);
+                ScreenGrab.keybd_event(vk, 0, 2, IntPtr.Zero);
+                if (shift) ScreenGrab.keybd_event(0x10, 0, 2, IntPtr.Zero);
+                await Task.Delay(60);
+            }
+
+            // 1) narzędzie Strzałka – kliknięcie przycisku na pasku, potem przeciągnięcie na podglądzie
+            await Click(ed.TestToolButton(1));
+            L($"po kliknięciu „Strzałka”: narzędzie = {ed.TestTool}");
+            await DragTo(ed.TestPreviewPoint(0.2, 0.3), ed.TestPreviewPoint(0.5, 0.6));
+            L($"po przeciągnięciu: rysunków {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+
+            // 2) Ramka – klawisz R, przeciągnięcie
+            await Key(0x52);
+            L($"po klawiszu R: narzędzie = {ed.TestTool}");
+            await DragTo(ed.TestPreviewPoint(0.6, 0.2), ed.TestPreviewPoint(0.85, 0.55));
+            L($"po przeciągnięciu: rysunków {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+
+            // 3) przesuwanie strzałki za linię – przy aktywnym narzędziu Ramka
+            var before = ed.TestDescribe(0);
+            await DragTo(ed.TestVideoToScreen(ed.TestMidpoint(0)), new Point(ed.TestVideoToScreen(ed.TestMidpoint(0)).X + 60, ed.TestVideoToScreen(ed.TestMidpoint(0)).Y + 40));
+            L($"przesunięcie strzałki: przed {before} → po {ed.TestDescribe(0)}; rysunków {ed.TestCount}");
+
+            // 4) zmiana rozmiaru ramki – prawy dolny róg
+            var boxBefore = ed.TestDescribe(1);
+            await Click(ed.TestVideoToScreen(ed.TestMidpointOfEdge(1))); // zaznacz ramkę (klik w krawędź)
+            var corner = ed.TestVideoToScreen(ed.TestCorner(1));
+            await DragTo(corner, new Point(corner.X + 50, corner.Y + 30));
+            L($"rozmiar ramki: przed {boxBefore} → po {ed.TestDescribe(1)}");
+
+            // 5) tekst – T, kliknięcie, wpisanie „Test”, Enter
+            await Key(0x54);
+            L($"po klawiszu T: narzędzie = {ed.TestTool}");
+            await Click(ed.TestPreviewPoint(0.1, 0.8));
+            L($"pole tekstu widoczne: {ed.TestTextEditorVisible}");
+            foreach (var ch in new byte[] { 0x54, 0x45, 0x53, 0x54 }) await Key(ch);
+            await Key(0x0D);
+            L($"po Enter: rysunków {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+
+            // 6) podwójne kliknięcie w tekst – edycja, Esc
+            var tp = ed.TestVideoToScreen(ed.TestMidpoint(ed.TestCount - 1));
+            Mouse(tp); await Task.Delay(100);
+            for (int k = 0; k < 2; k++) { ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(40); ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(60); }
+            await Task.Delay(300);
+            L($"podwójne kliknięcie w tekst → pole edycji: {ed.TestTextEditorVisible}");
+            await Key(0x1B);
+            L($"po Esc: tekst bez zmian: {ed.TestDescribe(^1)}");
+
+            ed.TestSnapshot(Path.Combine(dir, "edytor-po-tescie.png"));
+        }
+        catch (Exception ex) { L(ex.ToString()); }
+        File.WriteAllText(Path.Combine(dir, "mysz-test.txt"), log.ToString());
         _tray?.Dispose();
         Environment.Exit(0);
     }
@@ -393,6 +492,9 @@ public partial class App : Application
 internal static class ScreenGrab
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [System.Runtime.InteropServices.DllImport("gdi32.dll")]

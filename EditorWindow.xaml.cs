@@ -157,6 +157,10 @@ public partial class EditorWindow : Window
         {
             case Key.Delete: DeleteSelected(); e.Handled = true; break;
             case Key.Escape when Annotations.Tool != null: SetTool(null); e.Handled = true; break;
+            case Key.V when Keyboard.Modifiers == ModifierKeys.None: SetTool(null); e.Handled = true; break;
+            case Key.A when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Arrow); e.Handled = true; break;
+            case Key.R when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Box); e.Handled = true; break;
+            case Key.T when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Text); e.Handled = true; break;
             case Key.Space: TogglePlay(); e.Handled = true; break;
             case Key.Enter: if (ConvertButton.IsEnabled && _cts == null) _ = ConvertAsync(); e.Handled = true; break;
             case Key.I: Timeline.SetStart(Timeline.Position); e.Handled = true; break;
@@ -204,6 +208,9 @@ public partial class EditorWindow : Window
         BuildDrawToolbar();
     }
 
+    private RegionSelector.BarToggle? _toolText, _bgToggle;
+    private ComboBox? _fontBox, _sizeBox;
+
     private void BuildDrawToolbar()
     {
         var res = Application.Current.Resources;
@@ -211,32 +218,65 @@ public partial class EditorWindow : Window
         _toolSelect = new RegionSelector.BarToggle { ShowSlash = false };
         _toolArrow = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolBox = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolText = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolSelect.Click += (_, _) => SetTool(null);
         _toolArrow.Click += (_, _) => SetTool(AnnotationKind.Arrow);
         _toolBox.Click += (_, _) => SetTool(AnnotationKind.Box);
+        _toolText.Click += (_, _) => SetTool(AnnotationKind.Text);
         DrawToolbar.Children.Add(_toolSelect);
         DrawToolbar.Children.Add(_toolArrow);
         DrawToolbar.Children.Add(_toolBox);
+        DrawToolbar.Children.Add(_toolText);
         DrawToolbar.Children.Add(Separator());
 
         foreach (var (name, color) in DrawColors)
         {
-            var b = new Button { Width = 22, Height = 22, Margin = new Thickness(0, 0, 6, 0), ToolTip = name, Cursor = Cursors.Hand, Tag = color, Focusable = false };
+            var b = new Button { Width = 22, Height = 22, Margin = new Thickness(0, 0, 6, 0), ToolTip = name, Cursor = Cursors.Hand, Tag = color, Focusable = false, VerticalAlignment = VerticalAlignment.Center };
             b.Click += (_, _) => SetColor(color);
             _swatches.Add(b);
             DrawToolbar.Children.Add(b);
         }
         DrawToolbar.Children.Add(Separator());
 
-        _thicknessBox = new ComboBox { Width = 110, Height = 32, Margin = new Thickness(0), Focusable = false, ToolTip = "Grubość linii" };
+        _thicknessBox = new ComboBox { Width = 100, Height = 32, Margin = new Thickness(0), Focusable = false, ToolTip = "Grubość linii (strzałka, ramka)" };
         MainWindow.Fill(_thicknessBox, new[] { ("Cienka", 4.0), ("Średnia", 7.0), ("Gruba", 11.0) }, 7.0);
         _thicknessBox.SelectionChanged += (_, _) =>
         {
             var th = MainWindow.Selected(_thicknessBox, 7.0);
             Annotations.CurrentThickness = th;
-            if (Annotations.Selected is { } s && Math.Abs(s.Thickness - th) > 0.01) { PushUndo(); s.Thickness = th; AnnotationsChanged(); }
+            if (Annotations.Selected is { Kind: not AnnotationKind.Text } s && Math.Abs(s.Thickness - th) > 0.01) { PushUndo(); s.Thickness = th; AnnotationsChanged(); }
         };
         DrawToolbar.Children.Add(_thicknessBox);
+
+        _fontBox = new ComboBox { Width = 150, Height = 32, Margin = new Thickness(8, 0, 0, 0), Focusable = false, ToolTip = "Czcionka tekstu" };
+        MainWindow.Fill(_fontBox, new[] { ("Montserrat ExtraBold", "Montserrat"), ("Segoe UI Semibold", "Segoe") }, "Montserrat");
+        _fontBox.SelectionChanged += (_, _) =>
+        {
+            var f = MainWindow.Selected(_fontBox, "Montserrat");
+            Annotations.CurrentFont = f;
+            if (Annotations.Selected is { Kind: AnnotationKind.Text } s && s.Font != f) { PushUndo(); s.Font = f; AnnotationsChanged(); }
+        };
+        DrawToolbar.Children.Add(_fontBox);
+
+        _sizeBox = new ComboBox { Width = 90, Height = 32, Margin = new Thickness(8, 0, 0, 0), Focusable = false, ToolTip = "Wielkość tekstu" };
+        MainWindow.Fill(_sizeBox, new[] { ("Mały", 0.045), ("Średni", 0.065), ("Duży", 0.09) }, 0.065);
+        _sizeBox.SelectionChanged += (_, _) =>
+        {
+            var z = MainWindow.Selected(_sizeBox, 0.065);
+            Annotations.CurrentTextSize = z;
+            if (Annotations.Selected is { Kind: AnnotationKind.Text } s && Math.Abs(s.TextSize - z) > 0.0001) { PushUndo(); s.TextSize = z; AnnotationsChanged(); }
+        };
+        DrawToolbar.Children.Add(_sizeBox);
+
+        _bgToggle = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(8, 0, 0, 0) };
+        _bgToggle.Click += (_, _) =>
+        {
+            Annotations.CurrentTextBackground = !Annotations.CurrentTextBackground;
+            UpdateBgToggle();
+            if (Annotations.Selected is { Kind: AnnotationKind.Text } s) { PushUndo(); s.TextBackground = Annotations.CurrentTextBackground; AnnotationsChanged(); }
+        };
+        DrawToolbar.Children.Add(_bgToggle);
+        UpdateBgToggle();
         DrawToolbar.Children.Add(Separator());
 
         var undo = new Button { Style = (Style)res["IconButton"], Content = "", Width = 34, Height = 32, ToolTip = "Cofnij (Ctrl+Z)", Focusable = false };
@@ -246,8 +286,118 @@ public partial class EditorWindow : Window
         DrawToolbar.Children.Add(undo);
         DrawToolbar.Children.Add(del);
 
-        SetTool(null);
+        Annotations.TextEditRequested += (a, isNew) => BeginTextEdit(a, isNew);
+        Annotations.Hint += h => SetStatus(StatusKind.Info, h);
+        SetTool(AnnotationKind.Arrow); // od razu można rysować strzałkę (wybrane narzędzie jest podświetlone)
         SetColor(DrawColors[0].Color);
+    }
+
+    private void UpdateBgToggle() =>
+        _bgToggle?.Set("", Annotations.CurrentTextBackground, $"Ciemne tło pod tekstem: {(Annotations.CurrentTextBackground ? "wł." : "wył.")}");
+
+    // ---------- tekst: edycja w miejscu ----------
+
+    private Annotation? _editing;
+    private bool _editingNew;
+
+    private void BeginTextEdit(Annotation a, bool isNew)
+    {
+        PausePlayback();
+        _editing = a;
+        _editingNew = isNew;
+        var r = Annotations.ScreenRect(a);
+        Canvas.SetLeft(TextEditor, r.Left);
+        Canvas.SetTop(TextEditor, r.Top);
+        TextEditor.FontFamily = a.Font == "Segoe" ? new FontFamily("Segoe UI") : new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Montserrat");
+        TextEditor.FontWeight = a.Font == "Segoe" ? FontWeights.SemiBold : FontWeights.ExtraBold;
+        TextEditor.FontSize = Math.Max(14, a.TextSize * _videoH * Annotations.ScreenScale);
+        TextEditor.Foreground = new SolidColorBrush(a.Color);
+        TextEditor.Text = a.Text;
+        TextEditor.Visibility = Visibility.Visible;
+        TextEditor.Focus();
+        TextEditor.CaretIndex = TextEditor.Text.Length;
+    }
+
+    private void EndTextEdit(bool commit)
+    {
+        if (_editing is not { } a) return;
+        _editing = null;
+        TextEditor.Visibility = Visibility.Collapsed;
+        var text = TextEditor.Text.TrimEnd();
+        if (commit && text.Length > 0)
+        {
+            if (!_editingNew && a.Text != text) PushUndo();
+            a.Text = text;
+        }
+        else if (_editingNew || text.Length == 0 && commit)
+        {
+            _ann.Remove(a); // pusty albo anulowany nowy tekst
+            Annotations.Select(null);
+        }
+        AnnotationsChanged();
+        Focus(); // skróty edytora znowu działają
+    }
+
+    private void TextEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { EndTextEdit(false); e.Handled = true; }
+        else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Shift)
+        {
+            int i = TextEditor.CaretIndex;
+            TextEditor.Text = TextEditor.Text.Insert(i, "\n");
+            TextEditor.CaretIndex = i + 1;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter) { EndTextEdit(true); e.Handled = true; }
+    }
+
+    private void TextEditor_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_editing != null) EndTextEdit(true);
+    }
+
+    // ---------- do testów myszą ----------
+    internal (int VideoW, int VideoH) TestProbe() => (_videoW, _videoH);
+    internal AnnotationKind? TestTool => Annotations.Tool;
+    internal int TestCount => _ann.Count;
+    internal bool TestTextEditorVisible => TextEditor.Visibility == Visibility.Visible;
+    internal Point TestToolButton(int i)
+    {
+        var b = new[] { _toolSelect, _toolArrow, _toolBox, _toolText }[i]!;
+        return b.PointToScreen(new Point(b.ActualWidth / 2, b.ActualHeight / 2));
+    }
+    internal Point TestVideoToScreen(Point v) => Annotations.PointToScreen(Annotations.VideoToLayer(v));
+    internal Point TestPreviewPoint(double fx, double fy) => TestVideoToScreen(new Point(_videoW * fx, _videoH * fy));
+    internal string TestDescribe(Index i)
+    {
+        if (_ann.Count == 0) return "brak";
+        var a = _ann[i];
+        return $"{a.Kind} ({a.P1.X:0},{a.P1.Y:0})→({a.P2.X:0},{a.P2.Y:0}) „{a.Text}” {a.Start:0.0}–{a.End:0.0}s";
+    }
+    internal Point TestMidpoint(int i)
+    {
+        var a = _ann[i];
+        if (a.Kind == AnnotationKind.Text) { var b = a.Bounds(_videoH); return new Point(b.X + b.Width / 2, b.Y + b.Height / 2); }
+        return new Point((a.P1.X + a.P2.X) / 2, (a.P1.Y + a.P2.Y) / 2);
+    }
+    internal Point TestMidpointOfEdge(int i) { var b = _ann[i].Bounds(_videoH); return new Point(b.Left, b.Top + b.Height / 2); }
+    internal Point TestCorner(int i) => _ann[i].Bounds(_videoH).BottomRight;
+    internal void TestSnapshot(string path)
+    {
+        var src = (FrameworkElement)Content;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(src.ActualWidth * dpi.DpiScaleX), (int)(src.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(Background, null, new Rect(0, 0, src.ActualWidth, src.ActualHeight));
+            dc.DrawRectangle(new VisualBrush(src), null, new Rect(0, 0, src.ActualWidth, src.ActualHeight));
+        }
+        rtb.Render(dv);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        using var fs = File.Create(path);
+        enc.Save(fs);
     }
 
     /// <summary>Do zrzutu ekranu: przykładowe rysunki.</summary>
@@ -256,6 +406,8 @@ public partial class EditorWindow : Window
         _ann.Add(new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(_videoW * 0.18, _videoH * 0.25), P2 = new Point(_videoW * 0.42, _videoH * 0.5), Start = 0, End = 3 });
         _ann.Add(new Annotation { Kind = AnnotationKind.Box, P1 = new Point(_videoW * 0.55, _videoH * 0.2), P2 = new Point(_videoW * 0.85, _videoH * 0.62), Color = DrawColors[1].Color, Start = 0, End = 5 });
         _ann.Add(new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(_videoW * 0.7, _videoH * 0.85), P2 = new Point(_videoW * 0.6, _videoH * 0.68), Color = DrawColors[2].Color, Thickness = 11, Start = 6, End = 9 });
+        _ann.Add(new Annotation { Kind = AnnotationKind.Text, P1 = new Point(_videoW * 0.06, _videoH * 0.72), Text = "Kliknij tutaj", Color = Colors.White, Start = 0, End = 5 });
+        _ann.Add(new Annotation { Kind = AnnotationKind.Text, P1 = new Point(_videoW * 0.5, _videoH * 0.78), Text = "Segoe UI z tłem", Font = "Segoe", TextSize = 0.045, TextBackground = true, Color = DrawColors[1].Color, Start = 0, End = 5 });
         Annotations.Select(_ann[1]);
         AnnotationsChanged();
     }
@@ -269,12 +421,12 @@ public partial class EditorWindow : Window
     private void SetTool(AnnotationKind? tool)
     {
         Annotations.Tool = tool;
-        _toolSelect?.Set("", tool == null, "Zaznaczanie i przesuwanie rysunków");
-        _toolArrow?.Set("", tool == AnnotationKind.Arrow, "Strzałka – przeciągnij na podglądzie");
-        _toolBox?.Set("", tool == AnnotationKind.Box, "Ramka – przeciągnij na podglądzie");
+        _toolSelect?.Set("\uE8B0", tool == null, "Kursor – zaznaczanie i przesuwanie rysunków  (V)");
+        _toolArrow?.Set("\uE72A", tool == AnnotationKind.Arrow, "Strzałka – przeciągnij na podglądzie  (A)");
+        _toolBox?.Set("\uE739", tool == AnnotationKind.Box, "Ramka – przeciągnij na podglądzie  (R)");
+        _toolText?.Set("\uE8D2", tool == AnnotationKind.Text, "Tekst – kliknij na podglądzie i pisz  (T)");
         if (tool != null) PausePlayback();
     }
-
     private void SetColor(Color color)
     {
         Annotations.CurrentColor = color;

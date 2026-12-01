@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>Nagrywarka</AssemblyName>
     <RootNamespace>Nagrywarka</RootNamespace>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <ApplicationIcon>Assets\nagrywarka.ico</ApplicationIcon>
     <!-- Pozwala zbudowaÄ‡ projekt takĹĽe poza Windows (CI); uruchomiÄ‡ da siÄ™ tylko na Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -30,6 +30,7 @@
     <Resource Include="Assets\icon256.png" />
     <Resource Include="Assets\discord.png" />
     <Resource Include="Assets\messenger.png" />
+    <Resource Include="Assets\Fonts\Montserrat-ExtraBold.ttf" />
   </ItemGroup>
 
   <ItemGroup>
