@@ -118,8 +118,10 @@ public sealed class AnnotationLayer : FrameworkElement
     private Point[] Handles(Annotation a)
     {
         if (a.Kind == AnnotationKind.Arrow) return new[] { a.P1, a.P2 };
-        if (a.Kind == AnnotationKind.Text) return Array.Empty<Point>();
+        if (a.Kind == AnnotationKind.Pen) return Array.Empty<Point>(); // pędzel: tylko przesuwanie
         var r = a.Bounds(VideoSize.Height);
+        // tekst: uchwyty po bokach – zmiana szerokości pola (tekst zawija się na krawędzi)
+        if (a.Kind == AnnotationKind.Text) return new[] { new Point(r.Left, r.Top + r.Height / 2), new Point(r.Right, r.Top + r.Height / 2) };
         return new[] { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft };
     }
 
@@ -144,6 +146,7 @@ public sealed class AnnotationLayer : FrameworkElement
     private Cursor HandleCursor(int i)
     {
         if (Selected?.Kind == AnnotationKind.Box) return i is 0 or 2 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+        if (Selected?.Kind == AnnotationKind.Text) return Cursors.SizeWE;
         if (Selected is { } a)
         {
             var d = a.P2 - a.P1;
@@ -206,6 +209,7 @@ public sealed class AnnotationLayer : FrameworkElement
             Kind = kind, P1 = v, P2 = v, Color = CurrentColor, Thickness = CurrentThickness, Start = start, End = end,
             Font = CurrentFont, TextSize = CurrentTextSize, TextBackground = CurrentTextBackground,
         };
+        if (kind == AnnotationKind.Pen) a.Points.Add(v);
         Items.Add(a);
         Selected = a;
         SelectionChanged?.Invoke();
@@ -250,9 +254,26 @@ public sealed class AnnotationLayer : FrameworkElement
         if (sel == null) return;
         switch (_drag)
         {
+            case Drag.Drawing when sel.Kind == AnnotationKind.Pen:
+                // pędzel: kolejny punkt, gdy mysz przesunęła się o ≥ 3 px ekranu (mniej szumu, gładsza linia)
+                if (sel.Points.Count == 0 || (v - sel.Points[^1]).Length * Scale >= 3)
+                {
+                    sel.Points.Add(v);
+                    sel.UpdatePenBounds();
+                }
+                break;
             case Drag.Drawing:
                 sel.P2 = v;
                 break;
+            case Drag.Moving when _orig != null && sel.Kind == AnnotationKind.Pen:
+            {
+                var d = v - _downVideo;
+                var r = _orig.Bounds(VideoSize.Height);
+                d.X = Math.Clamp(d.X, -r.Left, Math.Max(-r.Left, VideoSize.Width - r.Right));
+                d.Y = Math.Clamp(d.Y, -r.Top, Math.Max(-r.Top, VideoSize.Height - r.Bottom));
+                sel.OffsetPoints(_orig.Points, d);
+                break;
+            }
             case Drag.Moving when _orig != null:
             {
                 var d = v - _downVideo;
@@ -267,6 +288,21 @@ public sealed class AnnotationLayer : FrameworkElement
                 if (sel.Kind == AnnotationKind.Arrow)
                 {
                     if (_handle == 0) sel.P1 = v; else sel.P2 = v;
+                }
+                else if (sel.Kind == AnnotationKind.Text)
+                {
+                    var r = _orig.Bounds(VideoSize.Height);
+                    double pad = _orig.TextPadding(VideoSize.Height);
+                    double minW = Math.Max(40, _orig.TextSize * VideoSize.Height * 1.2);
+                    if (_handle == 1)
+                        sel.TextWidth = Math.Max(minW, v.X - r.Left - 2 * pad);
+                    else
+                    {
+                        double right = r.Right;
+                        double left = Math.Min(v.X, right - 2 * pad - minW);
+                        sel.P1 = new Point(left, sel.P1.Y);
+                        sel.TextWidth = right - left - 2 * pad;
+                    }
                 }
                 else if (sel.Kind == AnnotationKind.Box)
                 {
@@ -287,14 +323,35 @@ public sealed class AnnotationLayer : FrameworkElement
         ReleaseMouseCapture();
         var sel = Selected;
         Log.Write($"rysunki: up tryb {_drag} rysunek {sel?.Kind} ({sel?.P1.X:0},{sel?.P1.Y:0})→({sel?.P2.X:0},{sel?.P2.Y:0}) rysunków {Items.Count}");
-        if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length * Scale < 6)
+        if (_drag == Drag.Drawing && sel?.Kind == AnnotationKind.Pen)
         {
-            Items.Remove(sel); // za mały – to było tylko kliknięcie
-            Selected = null;
-            SelectionChanged?.Invoke();
-            Hint?.Invoke(sel.Kind == AnnotationKind.Arrow
-                ? "Strzałkę rysujesz przeciągnięciem: wciśnij przycisk myszy na początku i puść na końcu."
-                : "Ramkę rysujesz przeciągnięciem od jednego rogu do drugiego.");
+            if (sel.Points.Count < 2 || (sel.P2 - sel.P1).Length * Scale < 4)
+            {
+                Items.Remove(sel); // samo kliknięcie pędzlem – nic nie rysujemy
+                Selected = null;
+                SelectionChanged?.Invoke();
+                Hint?.Invoke("Pędzlem rysujesz, przytrzymując lewy przycisk myszy i prowadząc kursor.");
+            }
+        }
+        else if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length * Scale < 20)
+        {
+            // samo kliknięcie (albo bardzo małe przeciągnięcie) – wstaw kształt domyślnej wielkości w tym miejscu
+            double W = VideoSize.Width, H = VideoSize.Height;
+            var c = sel.P1;
+            if (sel.Kind == AnnotationKind.Arrow)
+            {
+                double d = W * 0.15 / Math.Sqrt(2); // ~15% szerokości, w dół-w prawo, grot w miejscu kliknięcia
+                sel.P1 = new Point(Math.Max(0, c.X - d), Math.Max(0, c.Y - d));
+                sel.P2 = c;
+            }
+            else
+            {
+                double w = W * 0.20, h = H * 0.15; // ~20% × 15%, wyśrodkowana w miejscu kliknięcia
+                double x = Math.Clamp(c.X - w / 2, 0, Math.Max(0, W - w)), y = Math.Clamp(c.Y - h / 2, 0, Math.Max(0, H - h));
+                sel.P1 = new Point(x, y);
+                sel.P2 = new Point(x + w, y + h);
+            }
+            Hint?.Invoke("Wstawiono kształt – przeciągnij go, żeby przesunąć, albo uchwytami zmień rozmiar.");
         }
         else if (sel?.Kind == AnnotationKind.Box)
         {

@@ -163,6 +163,7 @@ public partial class EditorWindow : Window
             case Key.A when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Arrow); e.Handled = true; break;
             case Key.R when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Box); e.Handled = true; break;
             case Key.T when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Text); e.Handled = true; break;
+            case Key.P when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Pen); e.Handled = true; break;
             case Key.Space: TogglePlay(); e.Handled = true; break;
             case Key.Enter: if (ConvertButton.IsEnabled && _cts == null) _ = ConvertAsync(); e.Handled = true; break;
             case Key.I: Timeline.SetStart(Timeline.Position); e.Handled = true; break;
@@ -193,9 +194,16 @@ public partial class EditorWindow : Window
         AnnTrack.Items = _ann;
         Annotations.NewTimes = () =>
         {
-            double s = Math.Clamp(Timeline.Position, 0, Math.Max(0, Timeline.Duration - 0.2));
-            return (s, Math.Min(Timeline.Duration, s + 3)); // domyślnie 3 s od pozycji odtwarzania
+            // domyślnie 3 s od pozycji odtwarzania, ZAWSZE w przyciętym zakresie: przy końcu filmu początek cofa się,
+            // a krótki film (< 3 s) – rysunek przez cały czas. Dzięki temu nowy rysunek jest od razu widoczny.
+            double rs = Timeline.Start, re = Timeline.End;
+            double len = Math.Min(3, Math.Max(0.2, re - rs));
+            double s = Math.Clamp(Timeline.Position, rs, Math.Max(rs, re - len));
+            return (s, s + len);
         };
+        Timeline.RangeChanged += ClampAnnotationsToRange;
+        // kliknięcie na podglądzie kończy edycję tekstu (warstwa nie bierze fokusu, więc pole samo by go nie straciło)
+        Annotations.PreviewMouseLeftButtonDown += (_, _) => { if (_editing != null) EndTextEdit(true); };
         Annotations.BeforeChange += PushUndo;
         AnnTrack.BeforeChange += PushUndo;
         Annotations.Changed += AnnotationsChanged;
@@ -216,7 +224,7 @@ public partial class EditorWindow : Window
         BuildDrawToolbar();
     }
 
-    private RegionSelector.BarToggle? _toolText, _bgToggle;
+    private RegionSelector.BarToggle? _toolText, _bgToggle, _toolPen;
     private ComboBox? _fontBox;
 
     private void BuildDrawToolbar()
@@ -231,7 +239,10 @@ public partial class EditorWindow : Window
         _toolArrow.Click += (_, _) => SetTool(AnnotationKind.Arrow);
         _toolBox.Click += (_, _) => SetTool(AnnotationKind.Box);
         _toolText.Click += (_, _) => SetTool(AnnotationKind.Text);
+        _toolPen = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolPen.Click += (_, _) => SetTool(AnnotationKind.Pen);
         DrawToolbar.Children.Add(_toolSelect);
+        DrawToolbar.Children.Add(_toolPen);
         DrawToolbar.Children.Add(_toolArrow);
         DrawToolbar.Children.Add(_toolBox);
         DrawToolbar.Children.Add(_toolText);
@@ -341,9 +352,28 @@ public partial class EditorWindow : Window
     private Annotation? _editing;
     private bool _editingNew;
 
+    /// <summary>Po zmianie przycięcia czasy rysunków są przycinane do nowego zakresu (nie giną).</summary>
+    private void ClampAnnotationsToRange()
+    {
+        double rs = Timeline.Start, re = Timeline.End;
+        bool changed = false;
+        foreach (var a in _ann)
+        {
+            double len = Math.Min(Math.Max(0.2, a.End - a.Start), re - rs);
+            double s = Math.Clamp(a.Start, rs, re - len);
+            double e = Math.Clamp(a.End, s + Math.Min(0.2, re - s), re);
+            if (Math.Abs(s - a.Start) > 0.0001 || Math.Abs(e - a.End) > 0.0001) { a.Start = s; a.End = e; changed = true; }
+        }
+        if (changed) { Annotations.Refresh(); AnnTrack.Refresh(); }
+    }
+
+    private int _undoAtTextStart;
+
     private void BeginTextEdit(Annotation a, bool isNew)
     {
+        if (_editing != null && _editing != a) EndTextEdit(true); // poprzednie pole zamknij (puste zniknie)
         PausePlayback();
+        _undoAtTextStart = _undo.Count;
         _editing = a;
         _editingNew = isNew;
         var r = Annotations.ScreenRect(a);
@@ -354,6 +384,9 @@ public partial class EditorWindow : Window
         TextEditor.FontSize = Math.Max(14, a.TextSize * _videoH * Annotations.ScreenScale);
         TextEditor.Foreground = new SolidColorBrush(a.Color);
         TextEditor.Text = a.Text;
+        // pole o stałej szerokości → zawijanie jak na filmie
+        if (a.TextWidth > 1) { TextEditor.Width = Math.Max(60, r.Width); TextEditor.TextWrapping = TextWrapping.Wrap; }
+        else { TextEditor.Width = double.NaN; TextEditor.TextWrapping = TextWrapping.NoWrap; }
         TextEditor.Visibility = Visibility.Visible;
         TextEditor.Focus();
         TextEditor.CaretIndex = TextEditor.Text.Length;
@@ -365,14 +398,24 @@ public partial class EditorWindow : Window
         _editing = null;
         TextEditor.Visibility = Visibility.Collapsed;
         var text = TextEditor.Text.TrimEnd();
-        if (commit && text.Length > 0)
+        bool hasText = !string.IsNullOrWhiteSpace(text);
+        if (commit && hasText)
         {
             if (!_editingNew && a.Text != text) PushUndo();
             a.Text = text;
         }
-        else if (_editingNew || text.Length == 0 && commit)
+        else if (_editingNew)
         {
-            _ann.Remove(a); // pusty albo anulowany nowy tekst
+            // nowe pole puste (albo same spacje) lub anulowane – znika razem z paskiem na osi i bez wpisu do „Cofnij”
+            _ann.Remove(a);
+            Annotations.Select(null);
+            while (_undo.Count > _undoAtTextStart) _undo.Pop();
+            if (_undo.Count > 0) _undo.Pop(); // wpis z chwili utworzenia pola
+        }
+        else if (commit && !hasText)
+        {
+            PushUndo(); // istniejący tekst wyczyszczony – usuwamy (Ctrl+Z przywróci)
+            _ann.Remove(a);
             Annotations.Select(null);
         }
         AnnotationsChanged();
@@ -399,6 +442,14 @@ public partial class EditorWindow : Window
 
     // ---------- do testów myszą ----------
     internal (int VideoW, int VideoH) TestProbe() => (_videoW, _videoH);
+    internal void TestSeekEnd() { PausePlayback(); SeekTo(Timeline.End); }
+    internal int TestPenPoints(Index i) => _ann[i].Points.Count;
+    internal Point TestPenPoint(Index i, int k) => _ann[i].Points[k];
+    internal double TestPosition => Timeline.Position;
+    internal bool TestVisibleNow(Index i) => _ann.Count > 0 && _ann[i].VisibleAt(Timeline.Position);
+    internal Point TestTextRightHandle(int i) { var b = _ann[i].Bounds(_videoH); return new Point(b.Right, b.Top + b.Height / 2); }
+    internal double TestTextWidth(int i) => _ann[i].TextWidth;
+    internal int TestUndoCount => _undo.Count;
     internal AnnotationKind? TestTool => Annotations.Tool;
     internal int TestCount => _ann.Count;
     internal bool TestTextEditorVisible => TextEditor.Visibility == Visibility.Visible;
@@ -449,6 +500,10 @@ public partial class EditorWindow : Window
         _ann.Add(new Annotation { Kind = AnnotationKind.Arrow, P1 = new Point(_videoW * 0.7, _videoH * 0.85), P2 = new Point(_videoW * 0.6, _videoH * 0.68), Color = DrawColors[2].Color, Thickness = 11, Start = 6, End = 9 });
         _ann.Add(new Annotation { Kind = AnnotationKind.Text, P1 = new Point(_videoW * 0.06, _videoH * 0.72), Text = "Kliknij tutaj", Color = Colors.White, Start = 0, End = 5 });
         _ann.Add(new Annotation { Kind = AnnotationKind.Text, P1 = new Point(_videoW * 0.5, _videoH * 0.78), Text = "Segoe UI z tłem", Font = "Segoe", TextSize = 0.045, TextBackground = true, Color = DrawColors[1].Color, Start = 0, End = 5 });
+        var pen = new Annotation { Kind = AnnotationKind.Pen, Color = DrawColors[3].Color, Thickness = 7, Start = 0, End = 5 };
+        for (int k = 0; k <= 30; k++) pen.Points.Add(new Point(_videoW * (0.1 + 0.25 * k / 30.0), _videoH * (0.15 + 0.08 * Math.Sin(k / 30.0 * Math.PI * 3))));
+        pen.UpdatePenBounds();
+        _ann.Add(pen);
         Annotations.Select(_ann[1]);
         AnnotationsChanged();
     }
@@ -466,6 +521,7 @@ public partial class EditorWindow : Window
         _toolArrow?.Set("\uE72A", tool == AnnotationKind.Arrow, "Strzałka – przeciągnij na podglądzie  (A)");
         _toolBox?.Set("\uE739", tool == AnnotationKind.Box, "Ramka – przeciągnij na podglądzie  (R)");
         _toolText?.Set("\uE8D2", tool == AnnotationKind.Text, "Tekst – kliknij na podglądzie i pisz  (T)");
+        _toolPen?.Set("", tool == AnnotationKind.Pen, "Pędzel – rysuj odręcznie, przytrzymując lewy przycisk  (P)");
         if (tool != null) PausePlayback();
     }
     private void SetColor(Color color)

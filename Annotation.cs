@@ -5,7 +5,7 @@ using System.Windows.Media.Imaging;
 
 namespace Nagrywarka;
 
-public enum AnnotationKind { Arrow, Box, Text }
+public enum AnnotationKind { Arrow, Box, Text, Pen }
 
 /// <summary>
 /// Rysunek na nagraniu (strzałka / ramka / tekst). Współrzędne w pikselach WIDEO (niezależne od rozmiaru okna),
@@ -31,8 +31,32 @@ public sealed class Annotation
     public double TextSize { get; set; } = 0.065;
     /// <summary>Zaokrąglone ciemne tło pod tekstem.</summary>
     public bool TextBackground { get; set; }
+    /// <summary>Szerokość pola tekstu w pikselach wideo (bez marginesów); 0 = bez zawijania (szerokość wg treści).</summary>
+    public double TextWidth { get; set; }
 
-    public Annotation Clone() => (Annotation)MemberwiseClone();
+    /// <summary>Pędzel: punkty pociągnięcia (piksele wideo).</summary>
+    public List<Point> Points { get; set; } = new();
+
+    public Annotation Clone()
+    {
+        var c = (Annotation)MemberwiseClone();
+        c.Points = new List<Point>(Points); // osobna kopia – przesuwanie / Cofnij
+        return c;
+    }
+
+    /// <summary>Przesuwa pędzel o wektor (wszystkie punkty) i aktualizuje P1/P2.</summary>
+    public void OffsetPoints(IReadOnlyList<Point> from, Vector d)
+    {
+        Points = from.Select(p => p + d).ToList();
+        UpdatePenBounds();
+    }
+
+    public void UpdatePenBounds()
+    {
+        if (Points.Count == 0) return;
+        P1 = new Point(Points.Min(p => p.X), Points.Min(p => p.Y));
+        P2 = new Point(Points.Max(p => p.X), Points.Max(p => p.Y));
+    }
 
     public bool VisibleAt(double t) => t >= Start - 0.001 && t <= End + 0.001;
 
@@ -45,9 +69,14 @@ public sealed class Annotation
         ? new Typeface(Segoe, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal)
         : new Typeface(Montserrat, FontStyles.Normal, FontWeights.ExtraBold, FontStretches.Normal);
 
-    private FormattedText Formatted(double videoHeight, double pixelsPerDip = 1) =>
-        new(string.IsNullOrEmpty(Text) ? " " : Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Typeface,
+    private FormattedText Formatted(double videoHeight, double pixelsPerDip = 1)
+    {
+        var ft = new FormattedText(string.IsNullOrEmpty(Text) ? " " : Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Typeface,
             Math.Max(8, TextSize * videoHeight), new SolidColorBrush(Color), pixelsPerDip);
+        // stała szerokość pola → zawijanie na krawędzi; ta sama FormattedText w podglądzie i w PNG = identyczne zawijanie
+        if (TextWidth > 1) ft.MaxTextWidth = TextWidth;
+        return ft;
+    }
 
     /// <summary>Margines tła tekstu (w pikselach wideo).</summary>
     private double TextPad(double videoHeight) => TextSize * videoHeight * 0.35;
@@ -58,13 +87,17 @@ public sealed class Annotation
         if (Kind != AnnotationKind.Text) return new Rect(P1, P2);
         var ft = Formatted(videoHeight);
         double pad = TextPad(videoHeight);
-        return new Rect(P1.X, P1.Y, ft.WidthIncludingTrailingWhitespace + 2 * pad, ft.Height + 2 * pad);
+        double w = TextWidth > 1 ? TextWidth : ft.WidthIncludingTrailingWhitespace;
+        return new Rect(P1.X, P1.Y, w + 2 * pad, ft.Height + 2 * pad);
     }
 
     // ---------- rysowanie (podgląd i eksport do PNG) ----------
 
     /// <summary>Grubość w pikselach wideo dla filmu o wysokości videoHeight.</summary>
     public double ThicknessPx(double videoHeight) => Math.Max(2, Thickness * videoHeight / 1080.0);
+
+    /// <summary>Margines pola tekstu w pikselach wideo (do zmiany szerokości uchwytami).</summary>
+    public double TextPadding(double videoHeight) => TextPad(videoHeight);
 
     /// <summary>
     /// Rysuje rysunek. map: punkt wideo → punkt docelowy; scale: ile docelowych pikseli na piksel wideo.
@@ -78,6 +111,11 @@ public sealed class Annotation
         if (Kind == AnnotationKind.Text)
         {
             DrawText(dc, map, scale, videoHeight);
+            return;
+        }
+        if (Kind == AnnotationKind.Pen)
+        {
+            DrawPen(dc, map, scale, videoHeight, outline, fill);
             return;
         }
 
@@ -128,6 +166,34 @@ public sealed class Annotation
         dc.Pop();
     }
 
+    /// <summary>Pędzel: wygładzona linia (krzywe przez środki odcinków), zaokrąglone końce i łączenia, ciemny obrys.</summary>
+    private void DrawPen(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight, Brush outline, Brush fill)
+    {
+        if (Points.Count == 0) return;
+        double th = Math.Max(scale < 1 ? 2.5 : 0, ThicknessPx(videoHeight) * scale);
+        var pts = Points.Select(map).ToList();
+        var geo = new StreamGeometry();
+        using (var g = geo.Open())
+        {
+            g.BeginFigure(pts[0], false, false);
+            if (pts.Count == 1) g.LineTo(pts[0] + new Vector(0.01, 0), true, true);
+            else if (pts.Count == 2) g.LineTo(pts[1], true, true);
+            else
+            {
+                for (int i = 1; i < pts.Count - 1; i++)
+                {
+                    var mid = new Point((pts[i].X + pts[i + 1].X) / 2, (pts[i].Y + pts[i + 1].Y) / 2);
+                    g.QuadraticBezierTo(pts[i], mid, true, true);
+                }
+                g.LineTo(pts[^1], true, true);
+            }
+        }
+        geo.Freeze();
+        Pen MakePen(Brush b, double w) => new(b, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        dc.DrawGeometry(null, MakePen(outline, th + Math.Max(2, th * 0.6)), geo);
+        dc.DrawGeometry(null, MakePen(fill, th), geo);
+    }
+
     /// <summary>Linia skrócona o grot + wypełniony trójkątny grot w punkcie końcowym.</summary>
     private static (Point LineEnd, Geometry Head)? ArrowGeometry(Point a, Point b, double th)
     {
@@ -156,6 +222,12 @@ public sealed class Annotation
     /// </summary>
     public bool HitTest(Point p, double tolerance, double videoHeight)
     {
+        if (Kind == AnnotationKind.Pen)
+        {
+            for (int i = 0; i + 1 < Points.Count; i++)
+                if (DistanceToSegment(p, Points[i], Points[i + 1]) <= tolerance) return true;
+            return Points.Count == 1 && (p - Points[0]).Length <= tolerance;
+        }
         var r = Bounds(videoHeight);
         if (Kind == AnnotationKind.Text)
         {

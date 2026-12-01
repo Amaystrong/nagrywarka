@@ -333,10 +333,14 @@ public partial class App : Application
             var a1 = Path.Combine(dir, "strzalka.png"); arrow.SavePng(a1, size.Item1, size.Item2);
             var b1 = Path.Combine(dir, "ramka.png"); box.SavePng(b1, size.Item1, size.Item2);
             var t1 = new Annotation { Kind = AnnotationKind.Text, P1 = new Point(150, 760), Text = "Montserrat ExtraBold", Color = System.Windows.Media.Colors.White, Start = 5, End = 9 };
-            var t2 = new Annotation { Kind = AnnotationKind.Text, P1 = new Point(1000, 820), Text = "Segoe UI z tłem", Font = "Segoe", TextBackground = true, Color = yellow, Start = 12, End = 16 };
+            var t2 = new Annotation { Kind = AnnotationKind.Text, P1 = new Point(1000, 820), TextWidth = 420, Text = "Segoe UI z tłem i zawijaniem tekstu", Font = "Segoe", TextBackground = true, Color = yellow, Start = 12, End = 16 };
             var c1 = Path.Combine(dir, "tekst1.png"); t1.SavePng(c1, size.Item1, size.Item2);
             var c2 = Path.Combine(dir, "tekst2.png"); t2.SavePng(c2, size.Item1, size.Item2);
-            var overlays = new List<OverlayImage> { new(a1, arrow.Start, arrow.End), new(b1, box.Start, box.End), new(c1, t1.Start, t1.End), new(c2, t2.Start, t2.End) };
+            var pen = new Annotation { Kind = AnnotationKind.Pen, Color = System.Windows.Media.Color.FromRgb(0x3B, 0xD1, 0x6F), Thickness = 11, Start = 5, End = 9 };
+            for (int k = 0; k <= 40; k++) pen.Points.Add(new Point(1100 + 12 * k, 300 + 120 * Math.Sin(k / 40.0 * Math.PI * 2)));
+            pen.UpdatePenBounds();
+            var d1 = Path.Combine(dir, "pedzel.png"); pen.SavePng(d1, size.Item1, size.Item2);
+            var overlays = new List<OverlayImage> { new(a1, arrow.Start, arrow.End), new(b1, box.Start, box.End), new(c1, t1.Start, t1.End), new(c2, t2.Start, t2.End), new(d1, pen.Start, pen.End) };
 
             foreach (var (maxH, label) in new[] { (0, "oryg"), (720, "720p") })
             {
@@ -466,6 +470,56 @@ public partial class App : Application
             L($"podwójne kliknięcie w tekst → pole edycji: {ed.TestTextEditorVisible}");
             await Key(0x1B);
             L($"po Esc: tekst bez zmian: {ed.TestDescribe(^1)}");
+
+            // 6b) poszerzanie pola tekstu – prawy uchwyt w lewo (zawijanie)
+            await Click(ed.TestVideoToScreen(ed.TestMidpoint(ed.TestCount - 1))); // zaznacz tekst
+            var rh = ed.TestVideoToScreen(ed.TestTextRightHandle(ed.TestCount - 1));
+            await DragTo(rh, new Point(rh.X + 80, rh.Y));
+            L($"szerokość pola tekstu po przeciągnięciu uchwytu: {ed.TestTextWidth(ed.TestCount - 1):0} px wideo");
+
+            // 6c) puste pole tekstu: T, klik, Esc → nie zostaje; T, klik, klik obok → nie zostaje; cofnij bez zmian
+            int cnt = ed.TestCount, und = ed.TestUndoCount;
+            await Key(0x54);
+            await Click(ed.TestPreviewPoint(0.7, 0.85));
+            await Key(0x1B);
+            await Click(ed.TestPreviewPoint(0.4, 0.9));
+            await Click(ed.TestPreviewPoint(0.9, 0.1));
+            await Key(0x0D);
+            L($"puste pola tekstu: rysunków {cnt} → {ed.TestCount}, wpisów Cofnij {und} → {ed.TestUndoCount}");
+
+            // 6d) samo kliknięcie Strzałką i Ramką → kształt domyślnej wielkości
+            int c2 = ed.TestCount;
+            await Key(0x41);
+            await Click(ed.TestPreviewPoint(0.45, 0.4));
+            L($"kliknięcie Strzałką: rysunków {c2} → {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+            await Key(0x52);
+            await Click(ed.TestPreviewPoint(0.25, 0.75));
+            L($"kliknięcie Ramką: rysunków → {ed.TestCount}, ostatni: {ed.TestDescribe(^1)}");
+
+            // 6e) pozycja na samym końcu filmu – nowy rysunek musi być widoczny i mieścić się w filmie
+            ed.TestSeekEnd();
+            await Task.Delay(300);
+            await Key(0x41);
+            await DragTo(ed.TestPreviewPoint(0.1, 0.1), ed.TestPreviewPoint(0.3, 0.3));
+            L($"na końcu filmu (pozycja {ed.TestPosition:0.00}s): ostatni {ed.TestDescribe(^1)}, widoczny teraz: {ed.TestVisibleNow(^1)}");
+
+            // 6f) pędzel: P, łuk prowadzony myszą (przytrzymany przycisk), potem przesunięcie za linię
+            await Key(0x50);
+            int c3 = ed.TestCount;
+            var startP = ed.TestPreviewPoint(0.15, 0.55);
+            Mouse(startP); await Task.Delay(100);
+            ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(50);
+            for (int k = 1; k <= 30; k++)
+            {
+                double t = k / 30.0;
+                Mouse(ed.TestPreviewPoint(0.15 + 0.3 * t, 0.55 - 0.25 * Math.Sin(t * Math.PI))); await Task.Delay(15);
+            }
+            ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(300);
+            L($"pędzel: rysunków {c3} → {ed.TestCount}, ostatni {ed.TestDescribe(^1)}, punktów {ed.TestPenPoints(^1)}");
+            var pp = ed.TestVideoToScreen(ed.TestPenPoint(^1, ed.TestPenPoints(^1) / 2));
+            var before2 = ed.TestDescribe(^1);
+            await DragTo(pp, new Point(pp.X + 40, pp.Y + 60));
+            L($"pędzel przesunięty: {before2} → {ed.TestDescribe(^1)}; rysunków {ed.TestCount}");
 
             // 7) okno zmaksymalizowane, odtwarzanie w trakcie – rysowanie strzałki
             ed.WindowState = WindowState.Maximized;
