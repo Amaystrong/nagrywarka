@@ -196,11 +196,20 @@ public partial class App : Application
                 g.ReleaseHdc(dst);
                 return bmp;
             }
-            var sel = RegionSelector.SelectAsync(_main!.Settings);
+            var recCopy = _main!.Settings.CopyForRecording();
+            var settingsFileBefore = File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nagrywarka", "settings.json"));
+            var sel = RegionSelector.SelectAsync(recCopy);
             await Task.Delay(400);
             RegionSelector.TestSetSelection(new Rect(300, 250, 700, 420));
             await Task.Delay(700);
             using var with = Grab();
+            using (var a = with.Clone(new System.Drawing.Rectangle(mon.Width / 2 - 300, 0, 600, 90), with.PixelFormat)) a.Save(Path.Combine(dir, "pasek-stan-a.png"));
+            report.AppendLine(RegionSelector.TestToggleAll());
+            await Task.Delay(400);
+            using (var g2 = Grab())
+            using (var b = g2.Clone(new System.Drawing.Rectangle(mon.Width / 2 - 300, 0, 600, 90), g2.PixelFormat)) b.Save(Path.Combine(dir, "pasek-stan-b.png"));
+            var settingsFileAfter = File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nagrywarka", "settings.json"));
+            report.AppendLine($"ustawienia domyślne na dysku bez zmian: {settingsFileBefore == settingsFileAfter}");
             RegionSelector.TestCancel();
             await sel;
             await Task.Delay(400);

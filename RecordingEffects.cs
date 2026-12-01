@@ -59,7 +59,7 @@ public sealed class RecordingEffects : IDisposable
     /// <summary>Do testów: efekt kliknięcia i podpowiedź klawiszy bez prawdziwej myszy/klawiatury.</summary>
     internal void TestClick(int x, int y) => EffectWindow.Ripple(Color.FromRgb(0x58, 0x8B, 0xFF), x, y, Scale(x, y));
     internal void TestKeys(string text) => _keys?.ShowKeys(text);
-    internal void TestMoveHighlight(int x, int y) => MoveHighlight(x, y);
+    internal void TestMoveHighlight(int x, int y) => MoveHighlight(x, y, wake: true);
     internal bool HooksInstalled => _mouseHook != IntPtr.Zero || _keyHook != IntPtr.Zero;
 
     public static bool AnyEnabled(AppSettings s) => s.EffectCursor || s.EffectClicks || s.EffectKeys;
@@ -69,9 +69,10 @@ public sealed class RecordingEffects : IDisposable
         var hmod = GetModuleHandle(null);
         if (_settings.EffectCursor)
         {
-            _highlight = EffectWindow.Highlight(ParseColor(_settings.HighlightColor));
+            _highlight = EffectWindow.Highlight(ParseColor(_settings.HighlightColor), Math.Clamp(_settings.HighlightOpacity, 10, 60) / 100.0);
             _highlight.Show();
-            if (GetCursorPos(out var p)) MoveHighlight(p.X, p.Y);
+            if (GetCursorPos(out var p)) MoveHighlight(p.X, p.Y, wake: false); // na start niewidoczne – pojawi się przy ruchu
+            _idle.Tick += (_, _) => { _idle.Stop(); _highlight?.FadeTo(0, 300); };
         }
         if (_settings.EffectCursor || _settings.EffectClicks)
             _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hmod, 0);
@@ -91,7 +92,7 @@ public sealed class RecordingEffects : IDisposable
         {
             var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             int msg = wParam.ToInt32();
-            if (msg == WM_MOUSEMOVE) MoveHighlight(m.pt.X, m.pt.Y);
+            if (msg == WM_MOUSEMOVE) MoveHighlight(m.pt.X, m.pt.Y, wake: true);
             else if (_settings.EffectClicks && msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
             {
                 var color = msg switch
@@ -107,11 +108,18 @@ public sealed class RecordingEffects : IDisposable
         return CallNextHookEx(_mouseHook, code, wParam, lParam);
     }
 
-    private void MoveHighlight(int x, int y)
+    /// <summary>Podświetlenie widać tylko w ruchu: pojawia się (120 ms), a po ~0,6 s bezruchu znika (300 ms).</summary>
+    private readonly DispatcherTimer _idle = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    private void MoveHighlight(int x, int y, bool wake)
     {
         if (_highlight == null) return;
         int size = (int)Math.Round(Math.Clamp(_settings.HighlightSize, 16, 160) * Scale(x, y));
         _highlight.MoveTo(x - size / 2, y - size / 2, size);
+        if (!wake) return;
+        _highlight.FadeTo(1, 120);
+        _idle.Stop();
+        _idle.Start();
     }
 
     private IntPtr _lastMon;
@@ -205,6 +213,7 @@ public sealed class RecordingEffects : IDisposable
         _disposed = true;
         if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
         if (_keyHook != IntPtr.Zero) { UnhookWindowsHookEx(_keyHook); _keyHook = IntPtr.Zero; }
+        _idle.Stop();
         _highlight?.Close();
         _keys?.Close();
     }
@@ -232,16 +241,30 @@ public sealed class RecordingEffects : IDisposable
             };
         }
 
-        public static EffectWindow Highlight(Color color)
+        /// <param name="opacity">Widoczność wypełnienia 0,1–0,6; cienka obwódka trochę mocniej.</param>
+        public static EffectWindow Highlight(Color color, double opacity)
         {
             var w = new EffectWindow();
+            byte fill = (byte)Math.Round(255 * opacity);
+            byte ring = (byte)Math.Round(255 * Math.Min(1, opacity + 0.13));
             w.Content = new Ellipse
             {
-                Fill = new SolidColorBrush(Color.FromArgb(102, color.R, color.G, color.B)),        // ~40%
-                Stroke = new SolidColorBrush(Color.FromArgb(170, color.R, color.G, color.B)),
-                StrokeThickness = 1.5,
+                Fill = new SolidColorBrush(Color.FromArgb(fill, color.R, color.G, color.B)),
+                Stroke = new SolidColorBrush(Color.FromArgb(ring, color.R, color.G, color.B)),
+                StrokeThickness = 1,
+                Opacity = 0,
             };
             return w;
+        }
+
+        private double _target = -1;
+
+        /// <summary>Płynne pojawianie / znikanie (bez ponownego startu, gdy już zmierza do tej wartości).</summary>
+        public void FadeTo(double value, int ms)
+        {
+            if (Content is not UIElement el || Math.Abs(_target - value) < 0.001) return;
+            _target = value;
+            el.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(value, TimeSpan.FromMilliseconds(ms)));
         }
 
         /// <summary>Pozycja i rozmiar w pikselach fizycznych (zawartość rozciąga się do okna).</summary>

@@ -23,6 +23,11 @@ public sealed class AppSettings
     public string HighlightColor { get; set; } = "#FFD400";
     /// <summary>Średnica podświetlenia kursora w DIP (przy 100% skali = piksele).</summary>
     public int HighlightSize { get; set; } = 48;
+    /// <summary>Widoczność podświetlenia kursora w % (10–60).</summary>
+    public int HighlightOpacity { get; set; } = 22;
+
+    /// <summary>Kopia na jedno nagranie – zmiany na pasku „Nagraj” nie zmieniają domyślnych ustawień.</summary>
+    public AppSettings CopyForRecording() => (AppSettings)MemberwiseClone();
     public int RecordFps { get; set; } = 30;
 
     // Praca w tle

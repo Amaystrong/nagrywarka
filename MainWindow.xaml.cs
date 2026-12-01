@@ -115,6 +115,15 @@ public partial class MainWindow : Window
         return t;
     }
 
+    private void OpacitySlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (OpacityText == null) return;
+        OpacityText.Text = $"{(int)OpacitySlider.Value}%";
+        if (_loadingUi || !IsInitialized) return;
+        _settings.HighlightOpacity = (int)OpacitySlider.Value;
+        _settings.Save();
+    }
+
     private void SizeSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (SizeText == null) return;
@@ -201,7 +210,9 @@ public partial class MainWindow : Window
                 await Task.Delay(250); // animacja minimalizacji, żeby okno nie trafiło na nakładkę
             }
 
-            var region = await RegionSelector.SelectAsync(_settings, RefreshAudioToggles);
+            // ustawienia z okna głównego to domyślne – przełączniki na pasku „Nagraj” zmieniają tylko kopię dla tego nagrania
+            var rec = _settings.CopyForRecording();
+            var region = await RegionSelector.SelectAsync(rec);
             if (region == null) { Restore(previousState, wasVisible); return; }
 
             border = new RegionBorderWindow(region);
@@ -214,7 +225,7 @@ public partial class MainWindow : Window
             if (!await _toolbar.CountdownAsync(3)) { Restore(previousState, wasVisible); return; }
 
             session = TempFiles.NewSession();
-            recorder = new ScreenRecorder(region, _settings, session);
+            recorder = new ScreenRecorder(region, rec, session);
             try
             {
                 await recorder.StartAsync();
@@ -233,9 +244,9 @@ public partial class MainWindow : Window
             _toolbar.ShowRecording(() => recorder.Elapsed);
 
             // efekty do poradników (kursor / kliknięcia / klawisze) – tylko w trakcie nagrywania
-            if (RecordingEffects.AnyEnabled(_settings))
+            if (RecordingEffects.AnyEnabled(rec))
             {
-                try { effects = new RecordingEffects(region, _settings); effects.Start(); }
+                try { effects = new RecordingEffects(region, rec); effects.Start(); }
                 catch { effects?.Dispose(); effects = null; }
             }
 
@@ -329,6 +340,8 @@ public partial class MainWindow : Window
         FxAllKeysBox.IsEnabled = s.EffectKeys;
         SizeSlider.Value = Math.Clamp(s.HighlightSize, 24, 96);
         SizeText.Text = $"{s.HighlightSize} px";
+        OpacitySlider.Value = Math.Clamp(s.HighlightOpacity, 10, 60);
+        OpacityText.Text = $"{s.HighlightOpacity}%";
         BuildSwatches();
         Fill(RecordFpsBox, new[] { ("30 FPS", 30), ("60 FPS", 60) }, s.RecordFps);
 

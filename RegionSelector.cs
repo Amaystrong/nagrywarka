@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using Path = System.Windows.Shapes.Path;
 
@@ -19,7 +20,7 @@ public static class RegionSelector
     private static AppSettings? _settings;
     private static Action? _audioChanged;
 
-    /// <param name="settings">Ustawienia – przełączniki dźwięku systemowego i mikrofonu na pasku „Nagraj”.</param>
+    /// <param name="settings">Ustawienia TEGO nagrania (kopia domyślnych) – przełączniki na pasku „Nagraj” zmieniają tylko ją.</param>
     /// <param name="audioChanged">Wywoływane po przełączeniu dźwięku (np. odświeżenie okna głównego).</param>
     public static Task<CaptureRegion?> SelectAsync(AppSettings? settings = null, Action? audioChanged = null)
     {
@@ -57,17 +58,19 @@ public static class RegionSelector
     /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
     internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
     internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+    internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
 
-    /// <summary>Przełącza dźwięk systemowy / mikrofon, zapisuje ustawienia i odświeża paski na wszystkich monitorach.</summary>
     private static void ToggleAudio(bool microphone) =>
         Toggle(s => { if (microphone) s.RecordMicrophone = !s.RecordMicrophone; else s.RecordSystemAudio = !s.RecordSystemAudio; });
 
-    /// <summary>Przełącza ustawienie z paska, zapisuje je i odświeża paski na wszystkich monitorach + okno główne.</summary>
+    /// <summary>
+    /// Przełącza opcję TYLKO dla tego nagrania (_settings to kopia – domyślne ustawienia z okna głównego się nie zmieniają)
+    /// i odświeża paski na wszystkich monitorach.
+    /// </summary>
     private static void Toggle(Action<AppSettings> change)
     {
         if (_settings == null) return;
         change(_settings);
-        _settings.Save();
         foreach (var w in _active ?? new()) w.UpdateAudioButtons();
         _audioChanged?.Invoke();
     }
@@ -250,47 +253,29 @@ public static class RegionSelector
             };
         }
 
-        private Button? _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn;
+        private BarToggle? _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn;
 
-        private static Button MakeToggle(Action onClick)
+        private static BarToggle MakeToggle(Action onClick)
         {
-            var b = new Button
-            {
-                Style = (Style)Application.Current.Resources["IconButton"],
-                Width = 34, Height = 32, Margin = new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, Focusable = false,
-            };
+            var b = new BarToggle { Margin = new Thickness(6, 0, 0, 0) };
             b.Click += (_, _) => onClick();
             return b;
         }
 
-        /// <summary>Wł. = biała ikona, wył. = szara przekreślona.</summary>
+        /// <summary>Wł. = fioletowe tło i biała ikona, wył. = ciemne tło, szara ikona z ukośną kreską.</summary>
         public void UpdateAudioButtons()
         {
-            if (_settings == null || _sysAudioBtn == null || _micBtn == null) return;
-            var on = Brushes.White;
-            var off = new SolidColorBrush(Color.FromRgb(0x6B, 0x6D, 0x78));
-            bool sys = _settings.RecordSystemAudio, mic = _settings.RecordMicrophone;
-            _sysAudioBtn.Content = sys ? "" : "";   // głośnik / głośnik wyciszony
-            _sysAudioBtn.Foreground = sys ? on : off;
-            _sysAudioBtn.ToolTip = $"Dźwięk systemowy: {(sys ? "wł." : "wył.")}  (S)";
-            _micBtn.Content = mic ? "" : "";         // mikrofon / mikrofon wyłączony
-            _micBtn.Foreground = mic ? on : off;
-            _micBtn.ToolTip = $"Mikrofon: {(mic ? "wł." : "wył.")}  (M)";
-
-            // efekty do poradników: wł. = jasny fiolet, wył. = szary
-            var accent = new SolidColorBrush(Color.FromRgb(0x8C, 0x95, 0xFF));
-            void Fx(Button? b, string glyph, bool state, string name)
-            {
-                if (b == null) return;
-                b.Content = glyph;
-                b.Foreground = state ? accent : off;
-                b.ToolTip = $"{name}: {(state ? "wł." : "wył.")}  (widoczne na nagraniu)";
-            }
-            Fx(_cursorBtn, "", _settings.EffectCursor, "Podświetlenie kursora");
-            Fx(_clicksBtn, "", _settings.EffectClicks, "Efekt kliknięć");
-            Fx(_keysBtn, "", _settings.EffectKeys, "Pokazuj klawisze");
+            if (_settings == null) return;
+            const string suffix = "  (tylko to nagranie)";
+            _sysAudioBtn?.Set("", _settings.RecordSystemAudio, $"Dźwięk systemowy: {(_settings.RecordSystemAudio ? "wł." : "wył.")}{suffix}  ·  S");
+            _micBtn?.Set("", _settings.RecordMicrophone, $"Mikrofon: {(_settings.RecordMicrophone ? "wł." : "wył.")}{suffix}  ·  M");
+            _cursorBtn?.Set("", _settings.EffectCursor, $"Podświetlenie kursora: {(_settings.EffectCursor ? "wł." : "wył.")}{suffix}");
+            _clicksBtn?.Set("", _settings.EffectClicks, $"Efekt kliknięć: {(_settings.EffectClicks ? "wł." : "wył.")}{suffix}");
+            _keysBtn?.Set("", _settings.EffectKeys, $"Pokazuj klawisze: {(_settings.EffectKeys ? "wł." : "wył.")}{suffix}");
         }
 
+        /// <summary>Do testów: stany przycisków na pasku (kolejność: dźwięk, mikrofon, kursor, kliknięcia, klawisze).</summary>
+        internal BarToggle?[] TestToggles => new[] { _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn };
         private void PlaceOnMonitor()
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -301,6 +286,35 @@ public static class RegionSelector
 
         internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
         internal void TestCancel() => Cancel();
+
+        /// <summary>
+        /// Test paska: dla każdego przełącznika sprawdza, czy punkt w jego środku trafia w przycisk (a nie w nakładkę pod spodem),
+        /// czy wciśnięcie myszy nie zaczyna nowego zaznaczenia, i przełącza go tak jak kliknięcie (przez UI Automation).
+        /// </summary>
+        internal string TestToggleAll()
+        {
+            var sb = new System.Text.StringBuilder();
+            var selBefore = _sel;
+            foreach (var t in TestToggles)
+            {
+                if (t == null) continue;
+                var center = t.TranslatePoint(new Point(t.ActualWidth / 2, t.ActualHeight / 2), this);
+                var hit = InputHitTest(center) as DependencyObject; // to samo trafienie, którego używa prawdziwa mysz
+                bool onButton = false;
+                var chain = new List<string>();
+                for (var d = hit; d != null; d = VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d)) { chain.Add(d.GetType().Name); if (d == t) { onButton = true; break; } }
+                sb.AppendLine("  łańcuch: " + string.Join(" > ", chain));
+                var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.MouseDownEvent };
+                (hit as UIElement ?? t).RaiseEvent(down);
+                bool before = t.IsOn;
+                var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(t);
+                ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                sb.AppendLine($"{t.ToolTip}: punkt {center}, trafiony {hit?.GetType().Name ?? "nic"}, trafienie w przycisk={onButton}, wł. przed={before}, po={t.IsOn}");
+            }
+            sb.AppendLine($"zaznaczenie bez zmian: {_sel == selBefore && _mode == Mode.Editing}");
+            return sb.ToString();
+        }
 
         public void ClearSelection()
         {
@@ -535,6 +549,64 @@ public static class RegionSelector
             h = Math.Min(h, _monitor.Height - y);
             // wymiary parzyste – wymagane przez yuv420p
             return (x, y, w & ~1, h & ~1);
+        }
+    }
+
+    /// <summary>
+    /// Przełącznik na pasku „Nagraj”: wł. = tło #5865F2 + biała ikona, wył. = ciemne tło + szara ikona z ukośną kreską.
+    /// Własny szablon i jawne kolory (styl TextBlock z App.xaml nie nadpisuje koloru ikony); przejście koloru 120 ms.
+    /// </summary>
+    internal sealed class BarToggle : Button
+    {
+        private static readonly Color OnBg = Color.FromRgb(0x58, 0x65, 0xF2);
+        private static readonly Color OffBg = Color.FromRgb(0x2A, 0x2B, 0x33);
+        private static readonly Color OnFg = Colors.White;
+        private static readonly Color OffFg = Color.FromRgb(0x7A, 0x7C, 0x88);
+
+        private readonly SolidColorBrush _bg = new(OffBg);
+        private readonly SolidColorBrush _fg = new(OffFg);
+        private readonly TextBlock _glyph;
+        private readonly Line _slash;
+        public bool IsOn { get; private set; }
+
+        public BarToggle()
+        {
+            Width = 34; Height = 32;
+            Focusable = false;
+            Cursor = Cursors.Hand;
+            _glyph = new TextBlock
+            {
+                FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 15,
+                Foreground = _fg, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+            _slash = new Line
+            {
+                X1 = 0, Y1 = 0, X2 = 18, Y2 = 18, Stroke = _fg, StrokeThickness = 2, StrokeEndLineCap = PenLineCap.Round, StrokeStartLineCap = PenLineCap.Round,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+            var grid = new Grid();
+            grid.Children.Add(_glyph);
+            grid.Children.Add(_slash);
+            var border = new Border { Background = _bg, CornerRadius = new CornerRadius(7), Child = grid };
+
+            // szablon bez ContentPresentera-tekstu: cała zawartość to nasza ramka
+            var tpl = new ControlTemplate(typeof(Button));
+            tpl.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
+            Template = tpl;
+            Content = border;
+            MouseEnter += (_, _) => border.Opacity = 0.88;
+            MouseLeave += (_, _) => border.Opacity = 1;
+        }
+
+        public void Set(string glyph, bool on, string tooltip)
+        {
+            _glyph.Text = glyph;
+            ToolTip = tooltip;
+            _slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            var d = TimeSpan.FromMilliseconds(IsOn == on && _glyph.Text.Length > 0 && IsLoaded ? 0 : 120);
+            IsOn = on;
+            _bg.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(on ? OnBg : OffBg, d));
+            _fg.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(on ? OnFg : OffFg, d));
         }
     }
 }

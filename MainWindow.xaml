@@ -29,7 +29,8 @@
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
-                            <TextBlock Text="NAGRYWANIE" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock Text="NAGRYWANIE – USTAWIENIA DOMYŚLNE" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock Text="Na pasku „Nagraj” możesz je zmienić tylko dla jednego nagrania." FontSize="12" Margin="0,-4,0,6" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
                             <CheckBox x:Name="AutostartBox" Click="Setting_Changed" Content="Uruchamiaj z Windows w tle (skrót działa zawsze)"/>
                             <CheckBox x:Name="SystemAudioBox" Content="Dźwięk z komputera (system)" Click="Setting_Changed"/>
                             <CheckBox x:Name="MicBox" Content="Mikrofon" Click="Setting_Changed"/>
@@ -59,6 +60,13 @@
                                 <Slider x:Name="SizeSlider" Minimum="24" Maximum="96" TickFrequency="4" IsSnapToTickEnabled="True"
                                         VerticalAlignment="Center" ValueChanged="SizeSlider_Changed"/>
                             </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="Widoczność podświetlenia" Width="150" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="OpacityText" DockPanel.Dock="Right" Width="48" TextAlignment="Right" Foreground="{StaticResource SubtextBrush}"/>
+                                <Slider x:Name="OpacitySlider" Minimum="10" Maximum="60" TickFrequency="2" IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center" ValueChanged="OpacitySlider_Changed"/>
+                            </DockPanel>
+                            <TextBlock Text="Podświetlenie widać tylko, gdy ruszasz myszą – w bezruchu znika." FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Card}">

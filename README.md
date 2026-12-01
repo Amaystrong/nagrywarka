@@ -32,7 +32,9 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
 3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
    Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M) oraz efektów do poradników:
-   podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor i rozmiar w oknie głównym).
+   podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor, rozmiar i widoczność w oknie głównym).
+   Przełączniki na pasku działają tylko dla tego jednego nagrania – domyślne wartości ustawiasz w oknie głównym.
+   Podświetlenie kursora widać tylko w ruchu (w bezruchu po ~0,6 s znika).
    Klawisze: domyślnie tylko skróty z Ctrl / Alt / Win i klawisze specjalne – zwykłe litery (np. hasła) nie są pokazywane,
    chyba że włączysz „Pokazuj wszystkie klawisze”. Nic nie jest zapisywane na dysku.
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
