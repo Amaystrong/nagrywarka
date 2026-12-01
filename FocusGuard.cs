@@ -54,10 +54,9 @@ public static class FocusGuard
     public static void ForceForeground(IntPtr target)
     {
         if (target == IntPtr.Zero || GetForegroundWindow() == target) return;
-        // naciśnięcie ALT „odblokowuje” SetForegroundWindow dla procesu w tle
-        keybd_event(0x12, 0, 0, IntPtr.Zero);
-        keybd_event(0x12, 0, 2 /* KEYUP */, IntPtr.Zero);
-        if (SetForegroundWindow(target)) { BringWindowToTop(target); return; }
+        // 1) zwykle wystarczy – skrót (WM_HOTKEY) daje naszemu procesowi prawo do zmiany aktywnego okna
+        if (SetForegroundWindow(target) && GetForegroundWindow() == target) { BringWindowToTop(target); return; }
+        // 2) dołączenie do kolejki wejścia aktywnego okna
         var fg = GetForegroundWindow();
         uint fgThread = GetWindowThreadProcessId(fg, out _);
         uint me = GetCurrentThreadId();
@@ -67,6 +66,12 @@ public static class FocusGuard
             BringWindowToTop(target);
             AttachThreadInput(me, fgThread, false);
         }
+        if (GetForegroundWindow() == target) return;
+        // 3) ostateczność: ALT „odblokowuje” zmianę (gra może zobaczyć naciśnięcie ALT)
+        keybd_event(0x12, 0, 0, IntPtr.Zero);
+        keybd_event(0x12, 0, 2 /* KEYUP */, IntPtr.Zero);
+        SetForegroundWindow(target);
+        BringWindowToTop(target);
     }
 
     /// <summary>Okno nie aktywuje się ani przy pokazaniu, ani przy kliknięciu (mysz nadal działa normalnie).</summary>
