@@ -30,8 +30,11 @@ public static class RegionSelector
         var windows = new List<OverlayWindow>();
         _active = windows;
 
+        KeyGrabber? keys = null;
         void Finish(CaptureRegion? region)
         {
+            keys?.Dispose();
+            keys = null;
             foreach (var w in windows) w.Close();
             windows.Clear();
             tcs.TrySetResult(region);
@@ -48,8 +51,15 @@ public static class RegionSelector
             windows.Add(w);
             w.Show();
         }
-        // okno pod kursorem dostaje fokus (Esc / Enter)
-        windows.LastOrDefault()?.Activate();
+        // Nakładki nie zabierają fokusu (gra pod spodem zostaje aktywna) – klawisze obsługuje tymczasowy hak,
+        // który „połyka” tylko Enter / Esc / S / M.
+        keys = new KeyGrabber(new Dictionary<int, Action>
+        {
+            [0x1B] = () => windows.FirstOrDefault()?.CancelFromKeyboard(),
+            [0x0D] = () => windows.FirstOrDefault(w => w.HasSelection)?.ConfirmFromKeyboard(),
+            [0x53] = () => ToggleAudio(microphone: false),
+            [0x4D] = () => ToggleAudio(microphone: true),
+        });
         return tcs.Task;
     }
 
@@ -58,6 +68,7 @@ public static class RegionSelector
     /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
     internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
     internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+    internal static void TestConfirmActive() => _active?.FirstOrDefault(w => w.HasSelection)?.ConfirmFromKeyboard();
     internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
 
     private static void ToggleAudio(bool microphone) =>
@@ -118,6 +129,7 @@ public static class RegionSelector
             // alfa 1 zamiast 0 – inaczej kliknięcia "przelatywałyby" przez okno
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             Cursor = Cursors.Cross;
+            FocusGuard.NoActivate(this); // nie zabieramy fokusu grze / programowi pod spodem
 
             _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), IsHitTestVisible = false };
             _selection = new Rectangle
@@ -286,6 +298,9 @@ public static class RegionSelector
 
         internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
         internal void TestCancel() => Cancel();
+        internal bool HasSelection => _sel != null && !_done;
+        internal void ConfirmFromKeyboard() => Confirm();
+        internal void CancelFromKeyboard() => Cancel();
 
         /// <summary>
         /// Test paska: dla każdego przełącznika sprawdza, czy punkt w jego środku trafia w przycisk (a nie w nakładkę pod spodem),

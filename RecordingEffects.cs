@@ -46,6 +46,7 @@ public sealed class RecordingEffects : IDisposable
     private EffectWindow? _highlight;
     private KeyWindow? _keys;
     private bool _ctrl, _alt, _shift, _win;
+    private readonly HashSet<int> _held = new();
     private bool _disposed;
 
     public RecordingEffects(CaptureRegion region, AppSettings settings)
@@ -78,7 +79,7 @@ public sealed class RecordingEffects : IDisposable
             _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hmod, 0);
         if (_settings.EffectKeys)
         {
-            _keys = new KeyWindow(_region);
+            _keys = new KeyWindow(_region, _settings.KeyPosition);
             _keyHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, hmod, 0);
         }
     }
@@ -155,7 +156,9 @@ public sealed class RecordingEffects : IDisposable
                 case 0x12 or 0xA4 or 0xA5: if (down || up) _alt = down; break;     // Alt
                 case 0x5B or 0x5C: if (down || up) _win = down; break;             // Win
                 default:
-                    if (down)
+                    if (up) _held.Remove(vk);
+                    // przytrzymany klawisz (autopowtarzanie bez puszczenia) nie liczy się jako kolejne naciśnięcie
+                    else if (down && _held.Add(vk))
                     {
                         var text = Describe(vk);
                         if (text != null) Application.Current.Dispatcher.BeginInvoke(() => { if (!_disposed) _keys?.ShowKeys(text); });
@@ -169,7 +172,8 @@ public sealed class RecordingEffects : IDisposable
     /// <summary>Tekst do pokazania albo null (prywatność: bez modyfikatora pokazujemy tylko klawisze specjalne).</summary>
     private string? Describe(int vk)
     {
-        if (_ctrl && _shift && vk == 0x52) return null; // nasz skrót Ctrl+Shift+R (stop) – nie pokazujemy go na końcu nagrania
+        // nasze skróty (Ctrl+Shift+R / F / L – stop) nie pokazują się na końcu nagrania
+        if (_ctrl && _shift && !_alt && vk is 0x52 or 0x46 or 0x4C) return null;
         bool withModifier = _ctrl || _alt || _win;
         string? special = vk switch
         {
@@ -305,17 +309,24 @@ public sealed class RecordingEffects : IDisposable
         }
     }
 
-    /// <summary>„Pigułka” z naciśniętymi klawiszami na dole nagrywanego obszaru; znika po ~1,5 s.</summary>
+    /// <summary>
+    /// Napisy z naciśniętymi klawiszami w nagrywanym obszarze (domyślnie ~18% wysokości nad dolną krawędzią).
+    /// Ten sam skrót naciśnięty ponownie, gdy napis jeszcze widać → licznik „×2”, „×3”; inny skrót → nowy napis (maks. 3).
+    /// Każdy napis znika po ~1,5 s.
+    /// </summary>
     private sealed class KeyWindow : Window
     {
+        private const int MaxPills = 3;
         private readonly CaptureRegion _region;
-        private readonly TextBlock _text;
-        private readonly Border _pill;
-        private readonly DispatcherTimer _hide = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+        private readonly string _position;
+        private readonly StackPanel _stack = new();
+        private sealed record Pill(Border Border, TextBlock Text, string Combo, DispatcherTimer Timer) { public int Count; }
+        private readonly List<Pill> _pills = new();
 
-        public KeyWindow(CaptureRegion region)
+        public KeyWindow(CaptureRegion region, string position)
         {
             _region = region;
+            _position = position;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -326,43 +337,71 @@ public sealed class RecordingEffects : IDisposable
             SizeToContent = SizeToContent.WidthAndHeight;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = -10000; Top = -10000;
-            _text = new TextBlock { Foreground = Brushes.White, FontSize = 22, FontWeight = FontWeights.SemiBold };
-            _pill = new Border
-            {
-                Background = new SolidColorBrush(Color.FromArgb(225, 0x16, 0x17, 0x1C)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(160, 0x58, 0x65, 0xF2)),
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(18, 8, 18, 9),
-                Child = _text,
-                Opacity = 0,
-            };
-            Content = _pill;
+            MinWidth = 10; MinHeight = 10;
+            Content = _stack;
             SourceInitialized += (_, _) =>
             {
                 var h = new WindowInteropHelper(this).Handle;
                 Native.AddExStyle(h, Native.WS_EX_TRANSPARENT | Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             };
             SizeChanged += (_, _) => Place();
-            _hide.Tick += (_, _) =>
-            {
-                _hide.Stop();
-                _pill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(300)));
-            };
             Show();
         }
 
-        public void ShowKeys(string text)
+        public void ShowKeys(string combo)
         {
-            _text.Text = text;
-            _pill.BeginAnimation(OpacityProperty, null);
-            _pill.Opacity = 1;
-            _hide.Stop();
-            _hide.Start();
+            var last = _pills.LastOrDefault();
+            if (last != null && last.Combo == combo)
+            {
+                last.Count++;
+                last.Text.Text = $"{combo}  ×{last.Count}";
+                Restart(last);
+                return;
+            }
+            if (_pills.Count >= MaxPills) Remove(_pills[0]);
+
+            var text = new TextBlock { Text = combo, Foreground = Brushes.White, FontSize = 22, FontWeight = FontWeights.SemiBold };
+            var border = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(225, 0x16, 0x17, 0x1C)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(160, 0x58, 0x65, 0xF2)),
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(18, 8, 18, 9),
+                Margin = new Thickness(0, 3, 0, 3),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = text,
+            };
+            var pill = new Pill(border, text, combo, new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) }) { Count = 1 };
+            pill.Timer.Tick += (_, _) =>
+            {
+                pill.Timer.Stop();
+                var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(300));
+                fade.Completed += (_, _) => { if (pill.Border.Opacity < 0.05) Remove(pill); };
+                pill.Border.BeginAnimation(OpacityProperty, fade);
+            };
+            _pills.Add(pill);
+            _stack.Children.Add(border);
+            Restart(pill);
             Place();
         }
 
-        /// <summary>Środek dolnej krawędzi nagrywanego obszaru, ~24 px nad nią (w środku obszaru).</summary>
+        private static void Restart(Pill p)
+        {
+            p.Border.BeginAnimation(OpacityProperty, null);
+            p.Border.Opacity = 1;
+            p.Timer.Stop();
+            p.Timer.Start();
+        }
+
+        private void Remove(Pill p)
+        {
+            p.Timer.Stop();
+            _pills.Remove(p);
+            _stack.Children.Remove(p.Border);
+        }
+
+        /// <summary>Pozycja w nagrywanym obszarze: „Dol” (wyżej nad dolną krawędzią), „Srodek” albo „Gora”.</summary>
         private void Place()
         {
             var h = new WindowInteropHelper(this).Handle;
@@ -371,8 +410,15 @@ public sealed class RecordingEffects : IDisposable
             int w = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
             int hh = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
             int x = _region.X + (_region.Width - w) / 2;
-            int y = _region.Bottom - hh - (int)Math.Round(24 * dpi.DpiScaleY);
+            int margin = (int)Math.Round(24 * dpi.DpiScaleY);
+            int y = _position switch
+            {
+                "Gora" => _region.Y + margin,
+                "Srodek" => _region.Y + (_region.Height - hh) / 2,
+                // ~18% wysokości obszaru nad dolną krawędzią, ale co najmniej 120 px (przy 100%) – nad paskiem zadań / paskiem gry
+                _ => _region.Bottom - hh - Math.Max((int)(_region.Height * 0.18), (int)Math.Round(120 * dpi.DpiScaleY)),
+            };
+            y = Math.Clamp(y, _region.Y + 4, Math.Max(_region.Y + 4, _region.Bottom - hh - 4));
             Native.SetWindowPos(h, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }
-    }
-}
+    }}

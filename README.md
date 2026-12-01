@@ -24,7 +24,10 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
 
 ## Jak używać
 
-1. **Nowe nagranie** albo **Ctrl+Shift+R** – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
+1. **Nowe nagranie** albo **Ctrl+Shift+R** (zaznacz obszar), **Ctrl+Shift+F** (od razu cały ekran – np. w grze),
+   **Ctrl+Shift+L** (ostatni obszar); ten sam skrót zatrzymuje nagranie. Nakładki nie zabierają fokusu, więc gra nie dostaje
+   „Esc” i nie otwiera menu pauzy (najlepiej działa tryb okienkowy / pełny ekran bez ramki – w trybie „exclusive fullscreen”
+   gra może się zminimalizować, a efekty mogą nie trafić na nagranie). Skrót – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
    w tle jako ikona obok zegara i domyślnie uruchamia się razem z Windows (do wyłączenia w ustawieniach).
    X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
 2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj). Zaznaczenie można poprawiać

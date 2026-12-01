@@ -25,6 +25,8 @@ public sealed class AppSettings
     public int HighlightSize { get; set; } = 48;
     /// <summary>Widoczność podświetlenia kursora w % (10–60).</summary>
     public int HighlightOpacity { get; set; } = 22;
+    /// <summary>Pozycja napisu klawiszy w nagrywanym obszarze: "Dol" (wyżej nad krawędzią), "Srodek", "Gora".</summary>
+    public string KeyPosition { get; set; } = "Dol";
 
     /// <summary>Kopia na jedno nagranie – zmiany na pasku „Nagraj” nie zmieniają domyślnych ustawień.</summary>
     public AppSettings CopyForRecording() => (AppSettings)MemberwiseClone();

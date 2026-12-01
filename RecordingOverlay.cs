@@ -84,6 +84,7 @@ public sealed class RecordingToolbar : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = -10000; Top = -10000;
+        FocusGuard.NoActivate(this); // klikanie Stop / kosza nie zabiera fokusu grze
 
         _dot = new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x4B, 0x55)), Margin = new Thickness(6, 0, 8, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
         _status = new TextBlock { Foreground = Brushes.White, FontSize = 15, FontFamily = new FontFamily("Segoe UI Semibold"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 12, 0), MinWidth = 60, Text = $"{region.Width}×{region.Height}" };
@@ -184,16 +185,18 @@ public sealed class RecordingToolbar : Window
         var m = _region.Monitor;
         int x = m.WorkLeft + (m.WorkRight - m.WorkLeft - w) / 2;
         int y = m.WorkTop + (int)Math.Round(16 * dpi.DpiScaleY);
-        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
+        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
     /// <summary>Czeka na kliknięcie Start (true) albo anulowanie (false).</summary>
     public Task<bool> WaitForStartAsync()
     {
         _startTcs = new TaskCompletionSource<bool>();
-        Activate();
         return _startTcs.Task;
     }
+
+    /// <summary>Anulowanie odliczania (Esc przez KeyGrabber – pasek nie ma fokusu).</summary>
+    public void CancelCountdown() => _countdownCancelled = true;
 
     /// <summary>Odliczanie 3-2-1; false = anulowano przyciskiem ✕ / Esc.</summary>
     public async Task<bool> CountdownAsync(int seconds)

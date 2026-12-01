@@ -90,6 +90,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-fokus "folder" – zaznaczanie + nagrywanie skrótem i Ctrl+Shift+F bez zmiany aktywnego okna (np. gry)
+        var focusIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-fokus", StringComparison.OrdinalIgnoreCase));
+        if (focusIdx >= 0 && focusIdx + 1 < e.Args.Length)
+        {
+            _ = TestFocusAsync(e.Args[focusIdx + 1]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -261,7 +269,7 @@ public partial class App : Application
         {
             var mon = MonitorInfo.GetAll().First();
             // obszar 640×360 na środku monitora
-            var region = new CaptureRegion(mon, mon.Left + mon.Width / 2 - 320, mon.Top + mon.Height / 2 - 180, 640, 360);
+            var region = new CaptureRegion(mon, mon.Left + mon.Width / 2 - 480, mon.Top + mon.Height / 2 - 270, 960, 540);
             var s = new AppSettings { RecordSystemAudio = false, RecordMicrophone = false, ShowCursor = false, RecordFps = 30,
                 EffectCursor = true, EffectClicks = true, EffectKeys = true, HighlightColor = "#FFD400", HighlightSize = 48 };
             session = TempFiles.NewSession();
@@ -270,11 +278,15 @@ public partial class App : Application
             var fx = new RecordingEffects(region, s);
             fx.Start();
             report.AppendLine($"haki założone: {fx.HooksInstalled}");
-            int cx = region.X + 200, cy = region.Y + 180;
+            int cx = region.X + 200, cy = region.Y + 270;
             fx.TestMoveHighlight(cx, cy);
             await Task.Delay(500);
             fx.TestKeys("Ctrl + Shift + S");
-            for (int i = 0; i < 12; i++) { fx.TestClick(region.X + 440, region.Y + 180); await Task.Delay(100); } // pierścienie
+            fx.TestKeys("Ctrl + C");
+            fx.TestKeys("Ctrl + V");
+            fx.TestKeys("Ctrl + V");
+            fx.TestKeys("Ctrl + V");
+            for (int i = 0; i < 12; i++) { fx.TestClick(region.X + 700, region.Y + 150); await Task.Delay(100); } // pierścienie
             await Task.Delay(200);
             fx.Dispose();
             report.AppendLine($"po zakończeniu haki zdjęte: {!fx.HooksInstalled}");
@@ -287,6 +299,72 @@ public partial class App : Application
         catch (Exception ex) { report.AppendLine(ex.ToString()); }
         finally { if (session != null) TempFiles.DeleteSession(session); }
         File.WriteAllText(Path.Combine(dir, "efekty-test.txt"), report.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
+    private async Task TestFocusAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var log = new System.Text.StringBuilder();
+        var start = FocusGuard.GetForegroundWindow();
+        log.AppendLine($"aktywne okno na starcie: {start} ({DateTime.Now:HH:mm:ss.fff})");
+        var changes = 0;
+        var watch = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        watch.Tick += (_, _) =>
+        {
+            var fg = FocusGuard.GetForegroundWindow();
+            if (fg != start)
+            {
+                changes++;
+                var sbt = new System.Text.StringBuilder(256);
+                ScreenGrab.GetWindowText(fg, sbt, 256);
+                ScreenGrab.GetWindowThreadProcessId(fg, out var pid);
+                string proc = ""; try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+                log.AppendLine($"  ZMIANA fokusu na {fg} „{sbt}” ({proc}) ({DateTime.Now:HH:mm:ss.fff})");
+                start = fg;
+            }
+        };
+        watch.Start();
+        try
+        {
+            async Task WaitRecording(int timeoutMs)
+            {
+                for (int t = 0; t < timeoutMs && !_main!.TestIsRecording; t += 50) await Task.Delay(50);
+            }
+
+            // 1) Ctrl+Shift+R: nakładka zaznaczania → „Nagraj” (Enter) → odliczanie → nagrywanie → stop (odrzucone)
+            _main!.TestHotkey(Nagrywarka.MainWindow.RecordMode.Select);
+            await Task.Delay(700);
+            RegionSelector.TestSetSelection(new Rect(400, 300, 640, 360));
+            await Task.Delay(300);
+            RegionSelector.TestConfirmActive();
+            await WaitRecording(8000);
+            log.AppendLine($"[Ctrl+Shift+R] nagrywa: {_main.TestIsRecording} ({DateTime.Now:HH:mm:ss.fff})");
+            await Task.Delay(1500);
+            _main.TestStop(false);
+            await Task.Delay(2500);
+
+            // 2) Ctrl+Shift+F: od razu cały ekran
+            _main.TestHotkey(Nagrywarka.MainWindow.RecordMode.FullScreen);
+            await WaitRecording(8000);
+            log.AppendLine($"[Ctrl+Shift+F] nagrywa: {_main.TestIsRecording} ({DateTime.Now:HH:mm:ss.fff})");
+            await Task.Delay(1500);
+            _main.TestStop(false);
+            await Task.Delay(2500);
+
+            // 3) Ctrl+Shift+L: ostatni obszar (cały ekran z punktu 2)
+            _main.TestHotkey(Nagrywarka.MainWindow.RecordMode.LastRegion);
+            await WaitRecording(8000);
+            log.AppendLine($"[Ctrl+Shift+L] nagrywa: {_main.TestIsRecording} ({DateTime.Now:HH:mm:ss.fff})");
+            await Task.Delay(1000);
+            _main.TestStop(false);
+            await Task.Delay(2500);
+        }
+        catch (Exception ex) { log.AppendLine(ex.ToString()); }
+        watch.Stop();
+        log.AppendLine($"zmian aktywnego okna: {changes}  (koniec {DateTime.Now:HH:mm:ss.fff})");
+        File.WriteAllText(Path.Combine(dir, "fokus-test.txt"), log.ToString());
         _tray?.Dispose();
         Environment.Exit(0);
     }
@@ -331,6 +409,9 @@ internal static class ScreenGrab
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder sb, int n);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [System.Runtime.InteropServices.DllImport("gdi32.dll")]
     public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);

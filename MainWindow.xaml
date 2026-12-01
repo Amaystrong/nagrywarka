@@ -25,7 +25,8 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="HotkeyText" Margin="0,8,0,0" Foreground="{StaticResource SubtextBrush}" HorizontalAlignment="Center" FontSize="12"
-                               Text="Ctrl+Shift+R – start / stop, działa też przy zamkniętym oknie"/>
+                               TextAlignment="Center" TextWrapping="Wrap"
+                               Text="Ctrl+Shift+R – zaznacz obszar i nagraj  ·  Ctrl+Shift+F – od razu cały ekran (gry)  ·  Ctrl+Shift+L – ostatni obszar. Ten sam skrót = stop. Działa też przy zamkniętym oknie."/>
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
@@ -50,6 +51,10 @@
                             <CheckBox x:Name="FxKeysBox" Content="Pokazuj klawisze (skróty z Ctrl / Alt / Win i klawisze specjalne)" Click="Setting_Changed"/>
                             <CheckBox x:Name="FxAllKeysBox" Content="Pokazuj wszystkie klawisze" Click="Setting_Changed" Margin="46,2,0,5"
                                       ToolTip="Uwaga: na nagraniu będzie widać wszystko, co wpisujesz – także hasła. Nic nie jest zapisywane na dysku."/>
+                            <DockPanel Margin="0,4,0,0">
+                                <TextBlock Text="Pozycja napisu klawiszy" Width="150" Style="{StaticResource Label}"/>
+                                <ComboBox x:Name="KeyPositionBox" SelectionChanged="Setting_Changed"/>
+                            </DockPanel>
                             <DockPanel Margin="0,8,0,0">
                                 <TextBlock Text="Kolor podświetlenia" Width="150" Style="{StaticResource Label}"/>
                                 <StackPanel x:Name="SwatchPanel" Orientation="Horizontal"/>
