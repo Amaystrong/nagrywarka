@@ -8,3 +8,5 @@ pliki-testowe/
 *.user
 .vs/
 screens/ikona-exe.png
+screens/pasek-nagraj.png
+screens/komunikat-*.png
