@@ -45,11 +45,23 @@ public static class RegionSelector
             foreach (var w in windows) if (w != owner) w.ClearSelection();
         }
 
+        // Gra „trzyma” mysz (ukryty / ograniczony kursor, np. Minecraft)? Wtedy nakładka bez fokusu nie dostanie
+        // przeciągania – musi się aktywować i przejąć mysz (gra na chwilę traci fokus). W innym wypadku – bez fokusu.
+        bool grab = FocusGuard.GameHoldsMouse(out var why);
+        LastGrabReason = grab ? why : null;
         foreach (var monitor in MonitorInfo.GetAll())
         {
-            var w = new OverlayWindow(monitor, Finish, SelectionStarted);
+            var w = new OverlayWindow(monitor, Finish, SelectionStarted, activatable: grab);
             windows.Add(w);
             w.Show();
+        }
+        if (grab)
+        {
+            FocusGuard.ReleaseCursorClip();
+            var target = windows.FirstOrDefault(w => w.ContainsCursorMonitor()) ?? windows.First();
+            FocusGuard.ForceForeground(new WindowInteropHelper(target).Handle);
+            target.Activate();
+            FocusGuard.ReleaseCursorClip();
         }
         // Nakładki nie zabierają fokusu (gra pod spodem zostaje aktywna) – klawisze obsługuje tymczasowy hak,
         // który „połyka” tylko Enter / Esc / S / M.
@@ -65,9 +77,13 @@ public static class RegionSelector
 
     private static List<OverlayWindow>? _active;
 
+    /// <summary>Dlaczego ostatnio przejęto mysz (null = zaznaczanie bez zabierania fokusu).</summary>
+    public static string? LastGrabReason { get; private set; }
+
     /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
     internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
     internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+    internal static string TestState() => string.Join("; ", (_active ?? new()).Select(w => $"edycja={w.TestIsEditing} zazn={w.TestSelection}"));
     internal static void TestConfirmActive() => _active?.FirstOrDefault(w => w.HasSelection)?.ConfirmFromKeyboard();
     internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
 
@@ -113,7 +129,7 @@ public static class RegionSelector
         private Zone _dragZone;
         private bool _done;
 
-        public OverlayWindow(MonitorInfo monitor, Action<CaptureRegion?> finish, Action<OverlayWindow> selectionStarted)
+        public OverlayWindow(MonitorInfo monitor, Action<CaptureRegion?> finish, Action<OverlayWindow> selectionStarted, bool activatable = false)
         {
             _monitor = monitor;
             _finish = finish;
@@ -129,7 +145,7 @@ public static class RegionSelector
             // alfa 1 zamiast 0 – inaczej kliknięcia "przelatywałyby" przez okno
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             Cursor = Cursors.Cross;
-            FocusGuard.NoActivate(this); // nie zabieramy fokusu grze / programowi pod spodem
+            if (!activatable) FocusGuard.NoActivate(this); // nie zabieramy fokusu grze / programowi pod spodem
 
             _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), IsHitTestVisible = false };
             _selection = new Rectangle
@@ -165,7 +181,7 @@ public static class RegionSelector
                 {
                     Foreground = Brushes.White,
                     FontSize = 14,
-                    Text = "Przeciągnij, aby zaznaczyć obszar  ·  kliknij = cały ekran  ·  Esc = anuluj",
+                    Text = "Przeciągnij, aby zaznaczyć obszar  ·  kliknij = cały ekran  ·  Enter = nagraj  ·  Esc = anuluj",
                 },
             };
 
@@ -299,6 +315,13 @@ public static class RegionSelector
         internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
         internal void TestCancel() => Cancel();
         internal bool HasSelection => _sel != null && !_done;
+        internal bool ContainsCursorMonitor()
+        {
+            var p = System.Windows.Forms.Cursor.Position;
+            return p.X >= _monitor.Left && p.X < _monitor.Right && p.Y >= _monitor.Top && p.Y < _monitor.Bottom;
+        }
+        internal bool TestIsEditing => _sel != null && _mode == Mode.Editing;
+        internal Rect? TestSelection => _sel;
         internal void ConfirmFromKeyboard() => Confirm();
         internal void CancelFromKeyboard() => Cancel();
 
@@ -458,7 +481,11 @@ public static class RegionSelector
                 var px = ToPixels(_sel ?? Rect.Empty);
                 if (px.W < 8 && px.H < 8)
                 {
-                    FinishWholeMonitor(); // samo kliknięcie – cały monitor
+                    // samo kliknięcie – zaznacz cały monitor, ale NIE startuj od razu (jest pasek „Nagraj”);
+                    // natychmiastowy pełny ekran to Ctrl+Shift+F
+                    _sel = new Rect(0, 0, ActualWidth, ActualHeight);
+                    Refresh();
+                    Cursor = CursorFor(HitZone(e.GetPosition(this)));
                     return;
                 }
                 if (px.W < 32 || px.H < 32)

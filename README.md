@@ -30,7 +30,9 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    gra może się zminimalizować, a efekty mogą nie trafić na nagranie). Skrót – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
    w tle jako ikona obok zegara i domyślnie uruchamia się razem z Windows (do wyłączenia w ustawieniach).
    X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
-2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj). Zaznaczenie można poprawiać
+2. Przeciągnij prostokąt (kliknięcie bez przeciągania = zaznacza cały monitor, Esc = anuluj). Jeśli gra trzyma mysz
+   (ukryty / zablokowany kursor), nakładka na czas zaznaczania przejmuje mysz – gra może wtedy na chwilę „zobaczyć” utratę
+   fokusu (Minecraft pauzuje, chyba że F3+P). Bez tego: Ctrl+Shift+F nagrywa od razu cały ekran, bez zaznaczania. Zaznaczenie można poprawiać
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
 3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.

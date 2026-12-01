@@ -21,6 +21,54 @@ public static class FocusGuard
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] private struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT pt; }
+    [DllImport("user32.dll")] private static extern bool GetClipCursor(out RECT r);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(IntPtr rect);
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO ci);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+
+    /// <summary>
+    /// Czy aktywna gra „trzyma” mysz: kursor ograniczony (ClipCursor) do mniejszego obszaru niż cały pulpit
+    /// albo ukryty. Wtedy nakładka bez fokusu nie dostanie normalnego przeciągania.
+    /// </summary>
+    public static bool GameHoldsMouse(out string why)
+    {
+        why = "";
+        if (GetClipCursor(out var r))
+        {
+            int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+            if (r.L > vx || r.T > vy || r.R < vx + vw || r.B < vy + vh) why = $"kursor ograniczony do {r.L},{r.T}–{r.R},{r.B}";
+        }
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (GetCursorInfo(ref ci) && (ci.flags & 1) == 0) why += (why.Length > 0 ? ", " : "") + "kursor ukryty";
+        return why.Length > 0;
+    }
+
+    /// <summary>Zdejmuje ograniczenie kursora (gra może je potem założyć z powrotem, gdy odzyska fokus).</summary>
+    public static void ReleaseCursorClip() => ClipCursor(IntPtr.Zero);
+
+    /// <summary>Wymusza aktywację naszego okna (gdy gra trzyma mysz): zwykle + obejście z ALT i AttachThreadInput.</summary>
+    public static void ForceForeground(IntPtr target)
+    {
+        if (target == IntPtr.Zero || GetForegroundWindow() == target) return;
+        // naciśnięcie ALT „odblokowuje” SetForegroundWindow dla procesu w tle
+        keybd_event(0x12, 0, 0, IntPtr.Zero);
+        keybd_event(0x12, 0, 2 /* KEYUP */, IntPtr.Zero);
+        if (SetForegroundWindow(target)) { BringWindowToTop(target); return; }
+        var fg = GetForegroundWindow();
+        uint fgThread = GetWindowThreadProcessId(fg, out _);
+        uint me = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true))
+        {
+            SetForegroundWindow(target);
+            BringWindowToTop(target);
+            AttachThreadInput(me, fgThread, false);
+        }
+    }
+
     /// <summary>Okno nie aktywuje się ani przy pokazaniu, ani przy kliknięciu (mysz nadal działa normalnie).</summary>
     public static void NoActivate(Window w)
     {

@@ -98,6 +98,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-gra "folder" – zaznaczanie nad oknem udającym grę (ukryty, ograniczony kursor); prawdziwe ruchy myszy
+        var gameIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-gra", StringComparison.OrdinalIgnoreCase));
+        if (gameIdx >= 0 && gameIdx + 1 < e.Args.Length)
+        {
+            _ = TestGameAsync(e.Args[gameIdx + 1]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -369,6 +377,51 @@ public partial class App : Application
         Environment.Exit(0);
     }
 
+    private async Task TestGameAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var log = new System.Text.StringBuilder();
+        void L(string s) => log.AppendLine($"{DateTime.Now:HH:mm:ss.fff} {s}");
+        try
+        {
+            var game = ScreenGrab.FindWindow(null, "Udawana gra (test Nagrywarki)");
+            L($"okno gry: {game}");
+            if (game == IntPtr.Zero) throw new InvalidOperationException("brak okna udawanej gry");
+            FocusGuard.ForceForeground(game);
+            await Task.Delay(1200);
+            L($"gra aktywna: {FocusGuard.GetForegroundWindow() == game}; gra trzyma mysz: {FocusGuard.GameHoldsMouse(out var why)} ({why})");
+
+            // 1) Ctrl+Shift+R
+            _main!.TestHotkey(Nagrywarka.MainWindow.RecordMode.Select);
+            await Task.Delay(1200);
+            L($"nakładka przejęła mysz: {RegionSelector.LastGrabReason != null}; mysz nadal trzymana: {FocusGuard.GameHoldsMouse(out var why2)} ({why2})");
+
+            // 2) prawdziwe przeciągnięcie 500,400 → 1100,800
+            ScreenGrab.SetCursorPos(500, 400); await Task.Delay(80);
+            ScreenGrab.mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); await Task.Delay(60);
+            for (int i = 1; i <= 12; i++) { ScreenGrab.SetCursorPos(500 + 50 * i, 400 + 33 * i); await Task.Delay(25); }
+            ScreenGrab.SetCursorPos(1100, 800); await Task.Delay(60);
+            ScreenGrab.mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); await Task.Delay(400);
+            L($"po przeciągnięciu: {RegionSelector.TestState()}; nagrywa: {_main.TestIsRecording}");
+
+            // 3) kliknięcie bez przeciągania poza zaznaczeniem → cały monitor do edycji, bez startu nagrywania
+            ScreenGrab.SetCursorPos(1800, 1100); await Task.Delay(80);
+            ScreenGrab.mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); await Task.Delay(60);
+            ScreenGrab.mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); await Task.Delay(600);
+            L($"po kliknięciu: {RegionSelector.TestState()}; nagrywa: {_main.TestIsRecording}");
+
+            // 4) Esc (gra NIE powinna go dostać) → anulowanie, fokus wraca do gry
+            ScreenGrab.keybd_event(0x1B, 0, 0, IntPtr.Zero); await Task.Delay(40);
+            ScreenGrab.keybd_event(0x1B, 0, 2, IntPtr.Zero); await Task.Delay(1200);
+            L($"po Esc: nakładki zamknięte: {RegionSelector.TestState().Length == 0}; nagrywa: {_main.TestIsRecording}; fokus wrócił do gry: {FocusGuard.GetForegroundWindow() == game}");
+            ScreenGrab.PostMessage(game, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch (Exception ex) { L(ex.ToString()); }
+        File.WriteAllText(Path.Combine(dir, "gra-test.txt"), log.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
     public void ExitApp()
     {
         _tray?.Dispose();
@@ -409,6 +462,12 @@ internal static class ScreenGrab
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string? cls, string title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder sb, int n);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
