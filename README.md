@@ -31,11 +31,13 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
 3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
+   Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M).
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
-6. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku → Ctrl+V w Discordzie lub Messengerze.
+6. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
+   → Ctrl+V w Discordzie lub Messengerze.
    „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.
 
 ## Limity rozmiaru (sprawdzone plikami testowymi, 12.2026)

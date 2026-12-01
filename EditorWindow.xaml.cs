@@ -273,6 +273,9 @@ public partial class EditorWindow : Window
             SaveButton.IsEnabled = true;
             ShowFolderButton.IsEnabled = true;
             SystemSounds.Asterisk.Play();
+            var where = target switch { TargetPlatform.Discord => " w Discordzie", TargetPlatform.Messenger => " w Messengerze", _ => "" };
+            Toast.Show(this, true, "Gotowe – skopiowano do schowka",
+                $"{(result.Bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture)} MB · wklej Ctrl+V{where}", result.Path);
             TempFiles.Cleanup(keepFile: result.Path);
 
             if (_settings.AutoSaveCopy) AutoSave(result.Path);
@@ -285,6 +288,7 @@ public partial class EditorWindow : Window
         catch (Exception ex)
         {
             SetStatus(StatusKind.Error, ex.Message.Split('\n')[0]);
+            Toast.Show(this, false, "Konwersja nie powiodła się", ex.Message.Split('\n')[0]);
             AppendLog("BŁĄD: " + ex.Message);
             DetailsExpander.IsExpanded = true;
             TempFiles.DeleteSession(Path.GetDirectoryName(output));

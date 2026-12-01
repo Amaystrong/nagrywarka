@@ -16,10 +16,18 @@ namespace Nagrywarka;
 /// </summary>
 public static class RegionSelector
 {
-    public static Task<CaptureRegion?> SelectAsync()
+    private static AppSettings? _settings;
+    private static Action? _audioChanged;
+
+    /// <param name="settings">Ustawienia – przełączniki dźwięku systemowego i mikrofonu na pasku „Nagraj”.</param>
+    /// <param name="audioChanged">Wywoływane po przełączeniu dźwięku (np. odświeżenie okna głównego).</param>
+    public static Task<CaptureRegion?> SelectAsync(AppSettings? settings = null, Action? audioChanged = null)
     {
+        _settings = settings;
+        _audioChanged = audioChanged;
         var tcs = new TaskCompletionSource<CaptureRegion?>();
         var windows = new List<OverlayWindow>();
+        _active = windows;
 
         void Finish(CaptureRegion? region)
         {
@@ -42,6 +50,23 @@ public static class RegionSelector
         // okno pod kursorem dostaje fokus (Esc / Enter)
         windows.LastOrDefault()?.Activate();
         return tcs.Task;
+    }
+
+    private static List<OverlayWindow>? _active;
+
+    /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
+    internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
+    internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+
+    /// <summary>Przełącza dźwięk systemowy / mikrofon, zapisuje ustawienia i odświeża paski na wszystkich monitorach.</summary>
+    private static void ToggleAudio(bool microphone)
+    {
+        if (_settings == null) return;
+        if (microphone) _settings.RecordMicrophone = !_settings.RecordMicrophone;
+        else _settings.RecordSystemAudio = !_settings.RecordSystemAudio;
+        _settings.Save();
+        foreach (var w in _active ?? new()) w.UpdateAudioButtons();
+        _audioChanged?.Invoke();
     }
 
     private enum Zone { None, Inside, N, S, E, W, NE, NW, SE, SW }
@@ -88,7 +113,7 @@ public static class RegionSelector
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             Cursor = Cursors.Cross;
 
-            _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), IsHitTestVisible = false };
+            _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), IsHitTestVisible = false };
             _selection = new Rectangle
             {
                 Stroke = Brushes.White,
@@ -166,6 +191,8 @@ public static class RegionSelector
             {
                 if (e.Key == Key.Escape) { Cancel(); e.Handled = true; }
                 else if (e.Key == Key.Enter && _sel != null) { Confirm(); e.Handled = true; }
+                else if (e.Key == Key.S) { ToggleAudio(microphone: false); e.Handled = true; }
+                else if (e.Key == Key.M) { ToggleAudio(microphone: true); e.Handled = true; }
             };
         }
 
@@ -191,6 +218,14 @@ public static class RegionSelector
 
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
             panel.Children.Add(record);
+            if (_settings != null)
+            {
+                _sysAudioBtn = MakeToggle(() => ToggleAudio(microphone: false));
+                _micBtn = MakeToggle(() => ToggleAudio(microphone: true));
+                panel.Children.Add(_sysAudioBtn);
+                panel.Children.Add(_micBtn);
+                UpdateAudioButtons();
+            }
             panel.Children.Add(cancel);
             return new Border
             {
@@ -205,6 +240,34 @@ public static class RegionSelector
             };
         }
 
+        private Button? _sysAudioBtn, _micBtn;
+
+        private static Button MakeToggle(Action onClick)
+        {
+            var b = new Button
+            {
+                Style = (Style)Application.Current.Resources["IconButton"],
+                Width = 34, Height = 32, Margin = new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, Focusable = false,
+            };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+
+        /// <summary>Wł. = biała ikona, wył. = szara przekreślona.</summary>
+        public void UpdateAudioButtons()
+        {
+            if (_settings == null || _sysAudioBtn == null || _micBtn == null) return;
+            var on = Brushes.White;
+            var off = new SolidColorBrush(Color.FromRgb(0x6B, 0x6D, 0x78));
+            bool sys = _settings.RecordSystemAudio, mic = _settings.RecordMicrophone;
+            _sysAudioBtn.Content = sys ? "" : "";   // głośnik / głośnik wyciszony
+            _sysAudioBtn.Foreground = sys ? on : off;
+            _sysAudioBtn.ToolTip = $"Dźwięk systemowy: {(sys ? "wł." : "wył.")}  (S)";
+            _micBtn.Content = mic ? "" : "";         // mikrofon / mikrofon wyłączony
+            _micBtn.Foreground = mic ? on : off;
+            _micBtn.ToolTip = $"Mikrofon: {(mic ? "wł." : "wył.")}  (M)";
+        }
+
         private void PlaceOnMonitor()
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -212,6 +275,9 @@ public static class RegionSelector
             Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, _monitor.Left, _monitor.Top, _monitor.Width, _monitor.Height,
                 Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }
+
+        internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
+        internal void TestCancel() => Cancel();
 
         public void ClearSelection()
         {

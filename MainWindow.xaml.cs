@@ -68,6 +68,15 @@ public partial class MainWindow : Window
 
     public void StartRecordingFromAnywhere() => OnHotkey();
 
+    /// <summary>Dźwięk przełączony na pasku „Nagraj” – odśwież przełączniki w oknie głównym.</summary>
+    private void RefreshAudioToggles()
+    {
+        _loadingUi = true;
+        SystemAudioBox.IsChecked = _settings.RecordSystemAudio;
+        MicBox.IsChecked = _settings.RecordMicrophone;
+        _loadingUi = false;
+    }
+
     public void ApplyAutostartChoice(bool enabled)
     {
         _settings.StartWithWindows = enabled;
@@ -144,7 +153,7 @@ public partial class MainWindow : Window
                 await Task.Delay(250); // animacja minimalizacji, żeby okno nie trafiło na nakładkę
             }
 
-            var region = await RegionSelector.SelectAsync();
+            var region = await RegionSelector.SelectAsync(_settings, RefreshAudioToggles);
             if (region == null) { Restore(previousState, wasVisible); return; }
 
             border = new RegionBorderWindow(region);

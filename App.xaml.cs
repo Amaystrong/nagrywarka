@@ -74,6 +74,14 @@ public partial class App : Application
             return;
         }
 
+        // --test-zaznaczenie "folder" – sprawdza jasność zaznaczonego obszaru (zrzut ekranu z nakładką i bez)
+        var selIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-zaznaczenie", StringComparison.OrdinalIgnoreCase));
+        if (selIdx >= 0 && selIdx + 1 < e.Args.Length)
+        {
+            _ = TestSelectionAsync(e.Args[selIdx + 1]);
+            return;
+        }
+
         // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
         var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
         if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
@@ -154,6 +162,72 @@ public partial class App : Application
         Environment.Exit(0);
     }
 
+    private async Task TestSelectionAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var report = new System.Text.StringBuilder();
+        try
+        {
+            var mon = MonitorInfo.GetAll().First();
+            System.Drawing.Bitmap Grab()
+            {
+                var bmp = new System.Drawing.Bitmap(mon.Width, mon.Height);
+                using var g = System.Drawing.Graphics.FromImage(bmp);
+                // BitBlt z CAPTUREBLT – razem z oknami warstwowymi (nakładka), których zwykłe CopyFromScreen nie widzi
+                var dst = g.GetHdc();
+                var src = ScreenGrab.GetDC(IntPtr.Zero);
+                ScreenGrab.BitBlt(dst, 0, 0, mon.Width, mon.Height, src, mon.Left, mon.Top, 0x00CC0020 | 0x40000000);
+                ScreenGrab.ReleaseDC(IntPtr.Zero, src);
+                g.ReleaseHdc(dst);
+                return bmp;
+            }
+            var sel = RegionSelector.SelectAsync(_main!.Settings);
+            await Task.Delay(400);
+            RegionSelector.TestSetSelection(new Rect(300, 250, 700, 420));
+            await Task.Delay(700);
+            using var with = Grab();
+            RegionSelector.TestCancel();
+            await sel;
+            await Task.Delay(400);
+            using var without = Grab();
+            with.Save(Path.Combine(dir, "zaznaczenie-z-nakladka.png"));
+
+            var scale = System.Windows.Media.VisualTreeHelper.GetDpi(_main!).DpiScaleX;
+            (int X, int Y) Px(double x, double y) => ((int)(x * scale), (int)(y * scale));
+            void Compare(string name, double x, double y)
+            {
+                var (px, py) = Px(x, y);
+                var a = with.GetPixel(px, py); var b = without.GetPixel(px, py);
+                report.AppendLine($"{name} ({px},{py}): z nakładką {a.R},{a.G},{a.B}  bez {b.R},{b.G},{b.B}  różnica {Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B)}");
+            }
+            Compare("środek zaznaczenia", 650, 460);
+            Compare("w zaznaczeniu przy rogu", 320, 270);
+            Compare("poza zaznaczeniem", 150, 800);
+            Compare("poza zaznaczeniem 2", 1200, 150);
+            using (var bar = with.Clone(new System.Drawing.Rectangle(mon.Width / 2 - 300, 0, 600, 120), with.PixelFormat))
+                bar.Save(Path.Combine(dir, "pasek-nagraj.png"));
+
+            // komunikat po konwersji – czy pokazuje się w rogu i nie zabiera fokusu
+            var fgBefore = ScreenGrab.GetForegroundWindow();
+            Toast.Show(null, true, "Gotowe – skopiowano do schowka", "20,78 MB · wklej Ctrl+V w Discordzie", Path.Combine(dir, "x.mp4"));
+            await Task.Delay(1200);
+            var fgAfter = ScreenGrab.GetForegroundWindow();
+            report.AppendLine($"fokus przed komunikatem {fgBefore}, po {fgAfter} – {(fgBefore == fgAfter ? "bez zmiany (OK)" : "ZMIENIONY")}");
+            using (var shot = Grab())
+            using (var corner = shot.Clone(new System.Drawing.Rectangle(mon.Width - 560, mon.Height - 260, 560, 260), shot.PixelFormat))
+                corner.Save(Path.Combine(dir, "komunikat-ok.png"));
+            Toast.Show(null, false, "Konwersja nie powiodła się", "Film nie mieści się w 20 MB nawet przy minimalnym bitrate.");
+            await Task.Delay(1200);
+            using (var shot = Grab())
+            using (var corner = shot.Clone(new System.Drawing.Rectangle(mon.Width - 560, mon.Height - 260, 560, 260), shot.PixelFormat))
+                corner.Save(Path.Combine(dir, "komunikat-blad.png"));
+        }
+        catch (Exception ex) { report.AppendLine(ex.ToString()); }
+        File.WriteAllText(Path.Combine(dir, "zaznaczenie-test.txt"), report.ToString());
+        _tray?.Dispose();
+        Environment.Exit(0);
+    }
+
     public void ExitApp()
     {
         _tray?.Dispose();
@@ -188,4 +262,13 @@ public partial class App : Application
             MessageBox.Show(e.Exception.ToString(), "Nagrywarka – nieoczekiwany błąd", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
+}
+
+internal static class ScreenGrab
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
 }
