@@ -1,93 +1,108 @@
 ﻿<Window x:Class="Nagrywarka.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Nagrywarka" Width="460" SizeToContent="Height" ResizeMode="CanMinimize"
+        xmlns:local="clr-namespace:Nagrywarka"
+        Title="Nagrywarka" Width="520" SizeToContent="Height" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
-        <Style TargetType="GroupBox">
-            <Setter Property="Margin" Value="0,10,0,0"/>
-            <Setter Property="Padding" Value="8,6"/>
-        </Style>
-        <Style TargetType="CheckBox">
-            <Setter Property="Margin" Value="0,3"/>
-        </Style>
-        <Style TargetType="ComboBox">
-            <Setter Property="Margin" Value="0,3"/>
-        </Style>
-        <Style TargetType="TextBlock">
+        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <Style x:Key="Label" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource SubtextBrush}"/>
+        </Style>
     </Window.Resources>
-    <StackPanel Margin="16">
-        <Button x:Name="RecordButton" Click="RecordButton_Click" Height="52" FontSize="17" FontWeight="SemiBold"
-                Background="#0067C0" Foreground="White" BorderBrush="#0067C0">
-            <TextBlock Text="●  Nowe nagranie"/>
-        </Button>
-        <TextBlock x:Name="HotkeyText" Margin="0,6,0,0" Foreground="Gray" HorizontalAlignment="Center"
-                   Text="Skrót: Ctrl+Shift+R – start / stop, działa też przy zamkniętym oknie"/>
+    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+        <DockPanel>
+            <local:TitleBar DockPanel.Dock="Top" Title="Nagrywarka" CanMaximize="False"/>
+            <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="16,2,16,16">
+                    <Button x:Name="RecordButton" Style="{StaticResource PrimaryButton}" Click="RecordButton_Click" Height="54" FontSize="17">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="14" Height="14" Fill="#FF4B55" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Nowe nagranie" Foreground="White" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="HotkeyText" Margin="0,8,0,0" Foreground="{StaticResource SubtextBrush}" HorizontalAlignment="Center" FontSize="12"
+                               Text="Ctrl+Shift+R – start / stop, działa też przy zamkniętym oknie"/>
 
-        <GroupBox Header="Nagrywanie">
-            <StackPanel>
-                <CheckBox x:Name="AutostartBox" Click="Setting_Changed" FontWeight="SemiBold"
-                          Content="Uruchamiaj z Windows w tle (skrót działa zawsze)"/>
-                <CheckBox x:Name="SystemAudioBox" Content="Dźwięk z komputera (system)" Click="Setting_Changed"/>
-                <CheckBox x:Name="MicBox" Content="Mikrofon" Click="Setting_Changed"/>
-                <CheckBox x:Name="CursorBox" Content="Pokaż kursor myszy" Click="Setting_Changed"/>
-                <DockPanel Margin="0,3">
-                    <TextBlock Text="Płynność nagrania:" Width="150"/>
-                    <ComboBox x:Name="RecordFpsBox" SelectionChanged="Setting_Changed"/>
-                </DockPanel>
-            </StackPanel>
-        </GroupBox>
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="NAGRYWANIE" Style="{StaticResource SectionHeader}"/>
+                            <CheckBox x:Name="AutostartBox" Click="Setting_Changed" Content="Uruchamiaj z Windows w tle (skrót działa zawsze)"/>
+                            <CheckBox x:Name="SystemAudioBox" Content="Dźwięk z komputera (system)" Click="Setting_Changed"/>
+                            <CheckBox x:Name="MicBox" Content="Mikrofon" Click="Setting_Changed"/>
+                            <CheckBox x:Name="CursorBox" Content="Pokaż kursor myszy" Click="Setting_Changed"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="Płynność nagrania" Width="150" Style="{StaticResource Label}"/>
+                                <ComboBox x:Name="RecordFpsBox" SelectionChanged="Setting_Changed"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
 
-        <GroupBox Header="Konwersja (jak w Twoim konwerterze .bat)">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="150"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="Cel:"/>
-                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="TargetBox" SelectionChanged="Setting_Changed"/>
-                <TextBlock Grid.Row="1" Text="Własny limit:"/>
-                <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,3">
-                    <TextBlock DockPanel.Dock="Right" Text="MB  (np. Nitro Basic: 50)" Margin="6,0,0,0" Foreground="Gray"/>
-                    <TextBox x:Name="CustomLimitBox" Width="70" HorizontalAlignment="Left" VerticalContentAlignment="Center"
-                             LostFocus="CustomLimit_Changed" KeyDown="CustomLimit_KeyDown"
-                             ToolTip="Limit dla celu „Własny limit”. 1 MB = 1 000 000 bajtów; program celuje w 97–99% tej wartości."/>
-                </DockPanel>
-                <TextBlock Grid.Row="2" Text="Kodek:"/>
-                <ComboBox Grid.Row="2" Grid.Column="1" x:Name="CodecBox" SelectionChanged="Setting_Changed"/>
-                <TextBlock Grid.Row="3" Text="Dźwięk w pliku:"/>
-                <CheckBox Grid.Row="3" Grid.Column="1" x:Name="IncludeAudioBox" Content="Tak (Opus, 48 kb/s)" Click="Setting_Changed"/>
-                <TextBlock Grid.Row="4" Text="FPS:"/>
-                <ComboBox Grid.Row="4" Grid.Column="1" x:Name="FpsBox" SelectionChanged="Setting_Changed"/>
-                <TextBlock Grid.Row="5" Text="Rozdzielczość:"/>
-                <ComboBox Grid.Row="5" Grid.Column="1" x:Name="HeightBox" SelectionChanged="Setting_Changed"/>
-                <TextBlock Grid.Row="6" Text="Prędkość filmu:"/>
-                <ComboBox Grid.Row="6" Grid.Column="1" x:Name="SpeedBox" SelectionChanged="Setting_Changed"/>
-            </Grid>
-        </GroupBox>
+                    <Border Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.ColumnSpan="2" Text="KONWERSJA" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock Grid.Row="1" Text="Cel" Style="{StaticResource Label}"/>
+                            <ComboBox Grid.Row="1" Grid.Column="1" x:Name="TargetBox" SelectionChanged="Setting_Changed"/>
+                            <TextBlock Grid.Row="2" Text="Własny limit" Style="{StaticResource Label}"/>
+                            <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,3">
+                                <TextBlock DockPanel.Dock="Right" Text="MB  (np. Nitro Basic: 50)" Margin="8,0,0,0" Foreground="{StaticResource DimTextBrush}" FontSize="12"/>
+                                <TextBox x:Name="CustomLimitBox" Width="70" HorizontalAlignment="Left" VerticalContentAlignment="Center"
+                                         LostFocus="CustomLimit_Changed" KeyDown="CustomLimit_KeyDown"
+                                         ToolTip="Limit dla celu „Własny limit”. 1 MB = 1 000 000 bajtów; program celuje w 97–99% tej wartości."/>
+                            </DockPanel>
+                            <TextBlock Grid.Row="3" Text="Kodek" Style="{StaticResource Label}"/>
+                            <ComboBox Grid.Row="3" Grid.Column="1" x:Name="CodecBox" SelectionChanged="Setting_Changed"/>
+                            <TextBlock Grid.Row="4" Text="Dźwięk w pliku" Style="{StaticResource Label}"/>
+                            <CheckBox Grid.Row="4" Grid.Column="1" x:Name="IncludeAudioBox" Content="Tak (Opus, 48 kb/s)" Click="Setting_Changed"/>
+                            <TextBlock Grid.Row="5" Text="FPS" Style="{StaticResource Label}"/>
+                            <ComboBox Grid.Row="5" Grid.Column="1" x:Name="FpsBox" SelectionChanged="Setting_Changed"/>
+                            <TextBlock Grid.Row="6" Text="Rozdzielczość" Style="{StaticResource Label}"/>
+                            <ComboBox Grid.Row="6" Grid.Column="1" x:Name="HeightBox" SelectionChanged="Setting_Changed"/>
+                            <TextBlock Grid.Row="7" Text="Prędkość filmu" Style="{StaticResource Label}"/>
+                            <ComboBox Grid.Row="7" Grid.Column="1" x:Name="SpeedBox" SelectionChanged="Setting_Changed"/>
+                        </Grid>
+                    </Border>
 
-        <GroupBox Header="Po nagraniu">
-            <StackPanel>
-                <CheckBox x:Name="ConvertNowBox" Click="Setting_Changed"
-                          Content="Od razu konwertuj i kopiuj (bez czekania na przycięcie)"/>
-                <CheckBox x:Name="AutoSaveBox" Click="Setting_Changed" Content="Zawsze zapisuj kopię na dysku w folderze:"/>
-                <DockPanel Margin="20,2,0,0">
-                    <Button DockPanel.Dock="Right" Content="…" Width="28" Click="BrowseFolder_Click"/>
-                    <TextBox x:Name="FolderBox" IsReadOnly="True" Margin="0,0,4,0"/>
-                </DockPanel>
-            </StackPanel>
-        </GroupBox>
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="PO NAGRANIU" Style="{StaticResource SectionHeader}"/>
+                            <CheckBox x:Name="ConvertNowBox" Click="Setting_Changed"
+                                      Content="Od razu konwertuj i kopiuj (bez czekania na przycięcie)"/>
+                            <CheckBox x:Name="AutoSaveBox" Click="Setting_Changed" Content="Zawsze zapisuj kopię na dysku w folderze:"/>
+                            <DockPanel Margin="46,4,0,0">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="32" Height="30" Content="&#xE838;"
+                                        Click="BrowseFolder_Click" Margin="6,0,0,0" ToolTip="Wybierz folder"/>
+                                <TextBox x:Name="FolderBox" IsReadOnly="True" VerticalContentAlignment="Center"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
 
-        <DockPanel Margin="0,10,0,0">
-            <Button DockPanel.Dock="Right" Content="Sprawdź aktualizacje" Padding="10,2" Click="CheckUpdates_Click"/>
-            <CheckBox x:Name="UpdatesBox" Click="Setting_Changed" VerticalAlignment="Center"
-                      Content="Automatycznie sprawdzaj aktualizacje"/>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Click="CheckUpdates_Click" Padding="12,6">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE895;" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Sprawdź aktualizacje"/>
+                                </StackPanel>
+                            </Button>
+                            <CheckBox x:Name="UpdatesBox" Click="Setting_Changed" VerticalAlignment="Center"
+                                      Content="Sprawdzaj aktualizacje automatycznie"/>
+                        </DockPanel>
+                    </Border>
+                    <TextBlock x:Name="StatusText" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource DimTextBrush}"/>
+                </StackPanel>
+            </ScrollViewer>
         </DockPanel>
-        <TextBlock x:Name="StatusText" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="Gray"/>
-    </StackPanel>
+    </Border>
 </Window>

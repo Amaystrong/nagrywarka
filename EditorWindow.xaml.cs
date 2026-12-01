@@ -1,8 +1,11 @@
 ﻿using System.Diagnostics;
+using System.Globalization;
 using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -23,23 +26,23 @@ public partial class EditorWindow : Window
     private bool _saved;
     private bool _loadingUi;
 
+    private enum StatusKind { Ready, Busy, Success, Error, Info }
+
     public EditorWindow(string recording, string sessionDir, AppSettings settings)
     {
         InitializeComponent();
+        DarkWindow.Apply(this);
         _recording = recording;
         _sessionDir = sessionDir;
         _settings = settings;
 
         _loadingUi = true;
-        foreach (var t in AppSettings.TargetOrder)
-        {
-            var item = new ComboBoxItem { Content = settings.TargetLabel(t), Tag = t };
-            TargetBox.Items.Add(item);
-            if (t == settings.Target) TargetBox.SelectedItem = item;
-        }
-        if (TargetBox.SelectedItem == null) TargetBox.SelectedIndex = 0;
+        SelectTargetCard(settings.Target);
+        CustomLimitBox.Text = settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
+        UpdateCustomCard();
         _loadingUi = false;
         UpdateSettingsText();
+        SetStatus(StatusKind.Ready, "Gotowy");
 
         Timeline.RangeChanged += () => { MarkStale(); UpdateRangeText(); };
         Timeline.ScrubRequested += t => { PausePlayback(); SeekTo(t); };
@@ -48,6 +51,7 @@ public partial class EditorWindow : Window
         Player.MediaOpened += (_, _) =>
         {
             _mediaReady = true;
+            PreviewPlaceholder.Visibility = Visibility.Collapsed;
             Player.Pause();
             SeekTo(Timeline.Start);
         };
@@ -62,6 +66,7 @@ public partial class EditorWindow : Window
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
         PreviewKeyDown += OnKey;
+        Activated += (_, _) => UpdateSettingsText(); // ustawienia mogły się zmienić w oknie głównym
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -74,7 +79,7 @@ public partial class EditorWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = "Nie udało się odczytać nagrania: " + ex.Message;
+            SetStatus(StatusKind.Error, "Nie udało się odczytać nagrania: " + ex.Message);
             ConvertButton.IsEnabled = false;
             return;
         }
@@ -121,14 +126,14 @@ public partial class EditorWindow : Window
         if (Timeline.Position < Timeline.Start || Timeline.Position >= Timeline.End - 0.05) SeekTo(Timeline.Start);
         Player.Play();
         _playing = true;
-        PlayButton.Content = "❚❚  Pauza";
+        PlayButton.Content = ""; // pauza
     }
 
     private void PausePlayback()
     {
         if (_mediaReady) Player.Pause();
         _playing = false;
-        PlayButton.Content = "▶  Odtwórz";
+        PlayButton.Content = ""; // odtwórz
     }
 
     private void SetStart_Click(object sender, RoutedEventArgs e) => Timeline.SetStart(Timeline.Position);
@@ -136,7 +141,7 @@ public partial class EditorWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is ComboBox) return;
+        if (e.OriginalSource is TextBox) return;
         switch (e.Key)
         {
             case Key.Space: TogglePlay(); e.Handled = true; break;
@@ -148,25 +153,75 @@ public partial class EditorWindow : Window
         }
     }
 
-    // ---------- konwersja ----------
+    // ---------- cel (karty) ----------
 
-    private void TargetBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void SelectTargetCard(TargetPlatform t)
     {
-        if (_loadingUi || TargetBox.SelectedItem is not ComboBoxItem { Tag: TargetPlatform t }) return;
+        DiscordCard.IsChecked = t == TargetPlatform.Discord;
+        MessengerCard.IsChecked = t == TargetPlatform.Messenger;
+        CustomCard.IsChecked = t == TargetPlatform.Custom;
+    }
+
+    private void TargetCard_Checked(object sender, RoutedEventArgs e)
+    {
+        UpdateCustomCard();
+        if (_loadingUi) return;
+        var t = sender == DiscordCard ? TargetPlatform.Discord
+              : sender == MessengerCard ? TargetPlatform.Messenger
+              : TargetPlatform.Custom;
         _settings.Target = t;
         _settings.Save();
         MarkStale();
         UpdateSettingsText();
         UpdateRangeText();
+        if (t == TargetPlatform.Custom)
+            Dispatcher.BeginInvoke(() => { CustomLimitBox.Focus(); CustomLimitBox.SelectAll(); }, DispatcherPriority.Input);
+    }
+
+    private void UpdateCustomCard()
+    {
+        bool custom = CustomCard.IsChecked == true;
+        CustomLimitPanel.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        CustomCardText.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
+        CustomCardText.Text = _settings.Target == TargetPlatform.Custom || _settings.CustomLimitMb != 50
+            ? $"{_settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture)} MB"
+            : "Ustaw limit";
+    }
+
+    private void CustomLimit_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { CustomLimit_Commit(sender, e); e.Handled = true; }
+    }
+
+    private void CustomLimit_Commit(object sender, RoutedEventArgs e)
+    {
+        var text = CustomLimitBox.Text.Trim().Replace(',', '.');
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var mb) && mb >= 1 && mb <= 100_000
+            && Math.Abs(Math.Round(mb, 2) - _settings.CustomLimitMb) > 0.001)
+        {
+            _settings.CustomLimitMb = Math.Round(mb, 2);
+            _settings.Save();
+            MarkStale();
+            UpdateRangeText();
+        }
+        CustomLimitBox.Text = _settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
+    }
+
+    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var main = Application.Current.Windows.OfType<MainWindow>().FirstOrDefault();
+        main?.ShowFromTray();
     }
 
     private void MarkStale()
     {
         if (_result != null && !_resultStale)
-            StatusText.Text = "Zmieniono ustawienia – kliknij „Konwertuj”, żeby zrobić nowy plik.";
+            SetStatus(StatusKind.Info, "Zmieniono ustawienia – kliknij „Konwertuj”, żeby zrobić nowy plik.");
         _resultStale = true;
         SaveButton.IsEnabled = false;
     }
+
+    // ---------- konwersja ----------
 
     private async void ConvertButton_Click(object sender, RoutedEventArgs e)
     {
@@ -177,13 +232,16 @@ public partial class EditorWindow : Window
     private async Task ConvertAsync()
     {
         PausePlayback();
+        CustomLimit_Commit(this, new RoutedEventArgs());
         _cts = new CancellationTokenSource();
-        ConvertButton.Content = "Anuluj";
-        TargetBox.IsEnabled = false;
+        ConvertLabel.Text = "Anuluj";
+        ConvertIcon.Text = "";
+        DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = false;
         SaveButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
         Progress.Value = 0;
         LogBox.Clear();
+        SetStatus(StatusKind.Busy, "Konwertowanie…");
 
         var target = _settings.Target;
         var suffix = target switch { TargetPlatform.Discord => "_discord", TargetPlatform.Messenger => "_messenger", TargetPlatform.Custom => "_limit", _ => "" };
@@ -191,11 +249,17 @@ public partial class EditorWindow : Window
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target));
 
+        int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>
         {
             if (p.IsLogLine) AppendLog(p.Message);
-            if (p.Percent is { } pct) Progress.Value = pct;
-            if (!p.IsLogLine || p.Message.StartsWith("[Próba")) StatusText.Text = p.Message;
+            if (p.Message.StartsWith("[Próba ") && int.TryParse(p.Message.AsSpan(7, p.Message.IndexOf('/') - 7), out var a)) attempt = a;
+            if (p.Percent is { } pct)
+            {
+                Progress.Value = pct;
+                SetStatus(StatusKind.Busy, attempt > 1 ? $"Konwertowanie… {pct:0}%  (próba {attempt})" : $"Konwertowanie… {pct:0}%");
+            }
+            else if (!p.IsLogLine) SetStatus(StatusKind.Busy, p.Message);
         });
 
         try
@@ -205,7 +269,7 @@ public partial class EditorWindow : Window
             _resultStale = false;
             ClipboardHelper.CopyFile(result.Path);
             AppendLog("GOTOWE: " + result.Summary);
-            StatusText.Text = $"✔ Skopiowano do schowka – wklej Ctrl+V w Discordzie / Messengerze.   ({result.Summary})";
+            SetStatus(StatusKind.Success, $"Skopiowano do schowka – wklej Ctrl+V w Discordzie / Messengerze  ·  {result.Summary}");
             SaveButton.IsEnabled = true;
             ShowFolderButton.IsEnabled = true;
             SystemSounds.Asterisk.Play();
@@ -215,22 +279,58 @@ public partial class EditorWindow : Window
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "Anulowano konwersję.";
+            SetStatus(StatusKind.Info, "Anulowano konwersję.");
             TempFiles.DeleteSession(Path.GetDirectoryName(output));
         }
         catch (Exception ex)
         {
-            StatusText.Text = "✖ " + ex.Message.Split('\n')[0];
+            SetStatus(StatusKind.Error, ex.Message.Split('\n')[0]);
             AppendLog("BŁĄD: " + ex.Message);
+            DetailsExpander.IsExpanded = true;
             TempFiles.DeleteSession(Path.GetDirectoryName(output));
         }
         finally
         {
             _cts.Dispose();
             _cts = null;
-            ConvertButton.Content = "Konwertuj i kopiuj do schowka  (Enter)";
-            TargetBox.IsEnabled = true;
+            ConvertLabel.Text = "Konwertuj i kopiuj do schowka";
+            ConvertIcon.Text = "";
+            DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = true;
             Progress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void SetStatus(StatusKind kind, string text)
+    {
+        StatusText.Text = text;
+        var res = Application.Current.Resources;
+        SpinRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SpinRotate.Angle = 0;
+        switch (kind)
+        {
+            case StatusKind.Busy:
+                StatusIcon.Text = ""; // synchronizacja – kręcące się kółko
+                StatusIcon.Foreground = (Brush)res["AccentLightBrush"];
+                StatusText.Foreground = (Brush)res["TextBrush"];
+                SpinRotate.BeginAnimation(RotateTransform.AngleProperty,
+                    new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.2)) { RepeatBehavior = RepeatBehavior.Forever });
+                break;
+            case StatusKind.Success:
+            case StatusKind.Ready:
+                StatusIcon.Text = "";
+                StatusIcon.Foreground = (Brush)res["SuccessBrush"];
+                StatusText.Foreground = kind == StatusKind.Success ? (Brush)res["TextBrush"] : (Brush)res["SubtextBrush"];
+                break;
+            case StatusKind.Error:
+                StatusIcon.Text = "";
+                StatusIcon.Foreground = (Brush)res["DangerBrush"];
+                StatusText.Foreground = (Brush)res["DangerBrush"];
+                break;
+            default:
+                StatusIcon.Text = "";
+                StatusIcon.Foreground = (Brush)res["SubtextBrush"];
+                StatusText.Foreground = (Brush)res["SubtextBrush"];
+                break;
         }
     }
 
@@ -253,14 +353,24 @@ public partial class EditorWindow : Window
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         if (_result == null || !File.Exists(_result)) return;
-        if (SaveCopy(_result, Path.GetFileName(_result))) StatusText.Text = "✔ Zapisano.";
+        if (SaveCopy(_result, Path.GetFileName(_result))) SetStatus(StatusKind.Success, "Zapisano.");
+    }
+
+    private void MoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MoreButton.ContextMenu is { } menu)
+        {
+            menu.PlacementTarget = MoreButton;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+            menu.IsOpen = true;
+        }
     }
 
     private void SaveOriginal_Click(object sender, RoutedEventArgs e)
     {
         PausePlayback();
         if (SaveCopy(_recording, $"Nagranie_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_oryginal.mp4"))
-            StatusText.Text = "✔ Zapisano oryginał.";
+            SetStatus(StatusKind.Success, "Zapisano oryginał.");
     }
 
     private bool SaveCopy(string source, string suggestedName)
@@ -297,10 +407,14 @@ public partial class EditorWindow : Window
 
     private void UpdateSettingsText()
     {
-        var res = _settings.MaxHeight switch { 0 => "oryginalna rozdzielczość", -1 => "rozdzielczość auto", var h => $"maks. {h}p" };
+        if (!IsInitialized) return;
+        var res = _settings.MaxHeight switch { 0 => "Oryginalna rozdzielczość", -1 => "Rozdzielczość auto", var h => $"Maks. {h}p" };
         var fps = _settings.Fps == "auto" ? "FPS auto" : $"{_settings.Fps} FPS";
-        SettingsText.Text = $"{_settings.Codec} · {(_settings.IncludeAudio ? "z dźwiękiem (Opus 48 kb/s)" : "bez dźwięku")} · {res} · {fps} · " +
-                            $"prędkość {FFmpeg.Inv(_settings.Speed)}x   (zmienisz w oknie głównym)";
+        var codec = _settings.Codec switch { VideoCodec.H264 => "H.264", VideoCodec.HEVC => "HEVC", _ => "AV1" };
+        var audio = _settings.IncludeAudio ? "z dźwiękiem" : "bez dźwięku";
+        var target = _settings.Target == TargetPlatform.NoLimit ? "  ·  bez limitu rozmiaru" : "";
+        SettingsText.Text = $"{codec}  ·  {res}  ·  {fps}  ·  {FFmpeg.Inv(_settings.Speed)}×  ·  {audio}{target}";
+        UpdateRangeText();
     }
 
     private void UpdateRangeText()
@@ -308,25 +422,19 @@ public partial class EditorWindow : Window
         var len = Math.Max(0, Timeline.End - Timeline.Start);
         var speed = _settings.Speed;
         var outLen = len / speed;
-        LengthText.Text = Math.Abs(speed - 1) > 0.001
-            ? $"Długość: {FmtShort(len)}  →  {FmtShort(outLen)} po przyspieszeniu {FFmpeg.Inv(speed)}x"
-            : $"Długość: {FmtShort(len)}";
+        StartTimeText.Text = Fmt(Timeline.Start);
+        EndTimeText.Text = Fmt(Timeline.End);
+        LengthText.Text = FmtShort(len);
 
-        var range = $"od {Fmt(Timeline.Start)} do {Fmt(Timeline.End)}  (całe nagranie {Fmt(Timeline.Duration)})";
+        var info = Math.Abs(speed - 1) > 0.001 ? $"po przyspieszeniu {FFmpeg.Inv(speed)}×: {FmtShort(outLen)}" : "długość po przycięciu";
         var window = _settings.Window(_settings.Target);
         if (window != null && outLen > 0.05)
         {
             var kbps = VideoConverter.EstimateVideoKbps(window, outLen, _settings.IncludeAudio);
             var quality = kbps >= 6000 ? "bardzo dobra" : kbps >= 2500 ? "dobra" : kbps >= 1000 ? "średnia" : "słaba – przytnij lub przyspiesz";
-            range += $"  ·  obraz ≈ {kbps} kb/s ({quality})";
+            info += $"  ·  obraz ≈ {kbps} kb/s ({quality})";
         }
-        RangeText.Text = range;
-    }
-
-    private static string FmtShort(double s)
-    {
-        var t = TimeSpan.FromSeconds(Math.Max(0, s));
-        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.f") : t.TotalMinutes >= 1 ? t.ToString(@"m\:ss\.f") : t.ToString(@"s\.f") + " s";
+        RangeText.Text = info;
     }
 
     private void AppendLog(string line)
@@ -339,6 +447,14 @@ public partial class EditorWindow : Window
     {
         var t = TimeSpan.FromSeconds(Math.Max(0, s));
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.f") : t.ToString(@"mm\:ss\.f");
+    }
+
+    private static string FmtShort(double s)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, s));
+        if (t.TotalHours >= 1) return t.ToString(@"h\:mm\:ss");
+        if (t.TotalMinutes >= 1) return t.ToString(@"m\:ss\.f");
+        return s.ToString("0.0", CultureInfo.CurrentCulture) + " s";
     }
 
     private static string UniquePath(string path)

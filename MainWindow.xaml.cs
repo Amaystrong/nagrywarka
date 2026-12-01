@@ -19,6 +19,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DarkWindow.Apply(this, resizable: false);
+        MaxHeight = SystemParameters.WorkArea.Height - 24;
         FillControls();
         SourceInitialized += (_, _) => RegisterHotkey();
         Loaded += (_, _) => UpdateStatus();
@@ -153,8 +155,9 @@ public partial class MainWindow : Window
             _toolbar = new RecordingToolbar(region);
             _toolbar.Show();
 
-            if (!await _toolbar.WaitForStartAsync()) { Restore(previousState, wasVisible); return; }
-            await _toolbar.CountdownAsync(3);
+            // obszar zatwierdzony już w zaznaczaniu („● Nagraj”) – od razu odliczanie (✕ / Esc anuluje)
+            _toolbar.Activate();
+            if (!await _toolbar.CountdownAsync(3)) { Restore(previousState, wasVisible); return; }
 
             session = TempFiles.NewSession();
             recorder = new ScreenRecorder(region, _settings, session);
@@ -346,7 +349,7 @@ public partial class MainWindow : Window
     private void UpdateStatus()
     {
         StatusText.Text = FFmpeg.Available
-            ? $"FFmpeg: {FFmpeg.FfmpegPath}"
+            ? $"Wersja {Updater.Current}  ·  FFmpeg: {FFmpeg.FfmpegPath}"
             : "⚠ Brak FFmpeg – wrzuć ffmpeg.exe i ffprobe.exe do folderu „ffmpeg” obok programu.";
     }
 }

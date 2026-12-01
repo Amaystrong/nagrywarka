@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -67,6 +67,7 @@ public sealed class RecordingToolbar : Window
     private Func<TimeSpan>? _elapsed;
     private TaskCompletionSource<bool>? _startTcs;
     private int _ticks;
+    private bool _counting, _countdownCancelled;
 
     /// <summary>true = zatrzymaj i zachowaj, false = odrzuć nagranie.</summary>
     public event Action<bool>? StopRequested;
@@ -84,11 +85,11 @@ public sealed class RecordingToolbar : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = -10000; Top = -10000;
 
-        _dot = new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(232, 17, 35)), Margin = new Thickness(4, 0, 8, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
-        _status = new TextBlock { Foreground = Brushes.White, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0), MinWidth = 60, Text = $"{region.Width}×{region.Height}" };
-        _startBtn = MakeButton("●  Start", Color.FromRgb(0, 103, 192));
-        _stopBtn = MakeButton("■  Stop", Color.FromRgb(232, 17, 35));
-        _cancelBtn = MakeButton("✕", Color.FromRgb(70, 70, 70));
+        _dot = new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x4B, 0x55)), Margin = new Thickness(6, 0, 8, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
+        _status = new TextBlock { Foreground = Brushes.White, FontSize = 15, FontFamily = new FontFamily("Segoe UI Semibold"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 12, 0), MinWidth = 60, Text = $"{region.Width}×{region.Height}" };
+        _startBtn = MakeButton("", "Start", Color.FromRgb(0x58, 0x65, 0xF2));
+        _stopBtn = MakeButton("", "Stop", Color.FromRgb(0xED, 0x42, 0x45));
+        _cancelBtn = MakeButton("", null, Color.FromRgb(0x2A, 0x2B, 0x33));
         _cancelBtn.ToolTip = "Anuluj (Esc)";
         _stopBtn.Visibility = Visibility.Collapsed;
 
@@ -97,6 +98,7 @@ public sealed class RecordingToolbar : Window
         _cancelBtn.Click += (_, _) =>
         {
             if (_startTcs is { Task.IsCompleted: false }) _startTcs.TrySetResult(false);
+            else if (_counting) _countdownCancelled = true;
             else StopRequested?.Invoke(false);
         };
 
@@ -109,10 +111,10 @@ public sealed class RecordingToolbar : Window
 
         Content = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(240, 32, 32, 32)),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(8),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(245, 0x1E, 0x1F, 0x25)),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(6),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
             BorderThickness = new Thickness(1),
             Child = _panel,
         };
@@ -141,28 +143,33 @@ public sealed class RecordingToolbar : Window
             Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
-    private static Button MakeButton(string text, Color color)
+    private static Button MakeButton(string glyph, string? text, Color color)
     {
         var tpl = new ControlTemplate(typeof(Button));
-        var border = new FrameworkElementFactory(typeof(Border));
+        var border = new FrameworkElementFactory(typeof(Border)) { Name = "Bd" };
         border.SetValue(Border.BackgroundProperty, new SolidColorBrush(color));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-        border.SetValue(Border.PaddingProperty, new Thickness(14, 6, 14, 6));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+        border.SetValue(Border.PaddingProperty, text == null ? new Thickness(11, 8, 11, 8) : new Thickness(14, 7, 16, 7));
         border.SetValue(Border.MarginProperty, new Thickness(3, 0, 3, 0));
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
         content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         border.AppendChild(content);
         tpl.VisualTree = border;
-        return new Button
-        {
-            Content = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold },
-            Template = tpl,
-            Cursor = Cursors.Hand,
-            Focusable = false,
-        };
-    }
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.85, "Bd"));
+        tpl.Triggers.Add(hover);
 
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        panel.Children.Add(new TextBlock
+        {
+            Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 13,
+            Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (text != null)
+            panel.Children.Add(new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0) });
+        return new Button { Content = panel, Template = tpl, Cursor = Cursors.Hand, Focusable = false };
+    }
     /// <summary>Ustawia pasek nad zaznaczeniem (albo pod nim / w środku, gdy brak miejsca).</summary>
     private void Place()
     {
@@ -190,15 +197,27 @@ public sealed class RecordingToolbar : Window
         return _startTcs.Task;
     }
 
-    public async Task CountdownAsync(int seconds)
+    /// <summary>Odliczanie 3-2-1; false = anulowano przyciskiem ✕ / Esc.</summary>
+    public async Task<bool> CountdownAsync(int seconds)
     {
         _startBtn.Visibility = Visibility.Collapsed;
-        for (int i = seconds; i > 0; i--)
+        _counting = true;
+        _countdownCancelled = false;
+        try
         {
-            _status.Text = $"Start za {i}…";
-            await Task.Delay(1000);
+            for (int i = seconds; i > 0; i--)
+            {
+                _status.Text = $"Start za {i}…";
+                for (int k = 0; k < 10; k++)
+                {
+                    await Task.Delay(100);
+                    if (_countdownCancelled) return false;
+                }
+            }
         }
+        finally { _counting = false; }
         _status.Text = "Uruchamianie…";
+        return true;
     }
 
     public void ShowRecording(Func<TimeSpan> elapsed)

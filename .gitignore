@@ -7,3 +7,4 @@ ffmpeg/*.exe
 pliki-testowe/
 *.user
 .vs/
+screens/ikona-exe.png

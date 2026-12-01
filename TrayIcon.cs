@@ -1,4 +1,4 @@
-using Forms = System.Windows.Forms;
+﻿using Forms = System.Windows.Forms;
 
 namespace Nagrywarka;
 
@@ -12,12 +12,21 @@ public sealed class TrayIcon : IDisposable
         System.Drawing.Icon icon;
         try
         {
-            icon = (Environment.ProcessPath is { } p ? System.Drawing.Icon.ExtractAssociatedIcon(p) : null)
-                   ?? System.Drawing.SystemIcons.Application;
+            // ikona z zasobów (.ico z wieloma rozmiarami) – rozmiar wg DPI zasobnika
+            var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/nagrywarka.ico"));
+            icon = res != null
+                ? new System.Drawing.Icon(res.Stream, Forms.SystemInformation.SmallIconSize)
+                : System.Drawing.SystemIcons.Application;
         }
         catch { icon = System.Drawing.SystemIcons.Application; }
 
-        var menu = new Forms.ContextMenuStrip();
+        var menu = new Forms.ContextMenuStrip
+        {
+            Renderer = new Forms.ToolStripProfessionalRenderer(new DarkMenuColors()) { RoundedEdges = false },
+            BackColor = System.Drawing.Color.FromArgb(0x23, 0x24, 0x2B),
+            ForeColor = System.Drawing.Color.FromArgb(0xE8, 0xE9, 0xED),
+            ShowImageMargin = false,
+        };
         menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
         menu.Items.Add("Otwórz Nagrywarkę", null, (_, _) => onOpen());
         menu.Items.Add("Sprawdź aktualizacje", null, (_, _) => onCheckUpdates());
@@ -46,4 +55,23 @@ public sealed class TrayIcon : IDisposable
         _icon.ContextMenuStrip?.Dispose();
         _icon.Dispose();
     }
+}
+
+/// <summary>Ciemne kolory menu ikony w zasobniku (jak reszta programu).</summary>
+internal sealed class DarkMenuColors : Forms.ProfessionalColorTable
+{
+    private static readonly System.Drawing.Color Bg = System.Drawing.Color.FromArgb(0x23, 0x24, 0x2B);
+    private static readonly System.Drawing.Color Hover = System.Drawing.Color.FromArgb(0x33, 0x35, 0x4A);
+    private static readonly System.Drawing.Color Line = System.Drawing.Color.FromArgb(0x2A, 0x2B, 0x33);
+    public override System.Drawing.Color ToolStripDropDownBackground => Bg;
+    public override System.Drawing.Color MenuBorder => Line;
+    public override System.Drawing.Color MenuItemBorder => Hover;
+    public override System.Drawing.Color MenuItemSelected => Hover;
+    public override System.Drawing.Color MenuItemSelectedGradientBegin => Hover;
+    public override System.Drawing.Color MenuItemSelectedGradientEnd => Hover;
+    public override System.Drawing.Color SeparatorDark => Line;
+    public override System.Drawing.Color SeparatorLight => Line;
+    public override System.Drawing.Color ImageMarginGradientBegin => Bg;
+    public override System.Drawing.Color ImageMarginGradientMiddle => Bg;
+    public override System.Drawing.Color ImageMarginGradientEnd => Bg;
 }

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
@@ -66,7 +66,24 @@ public partial class App : Application
         }) { IsBackground = true, Name = "Nagrywarka-PokazOkno" };
         waiter.Start();
 
-        if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
+        // --zrzut "folder" "plik.mp4" – renderuje okno główne i edytor do PNG poza ekranem i kończy (podgląd wyglądu)
+        var shotIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--zrzut", StringComparison.OrdinalIgnoreCase));
+        if (shotIdx >= 0 && shotIdx + 2 < e.Args.Length)
+        {
+            _ = RenderScreenshotsAsync(e.Args[shotIdx + 1], e.Args[shotIdx + 2]);
+            return;
+        }
+
+        // --edytor "plik.mp4" – otwiera edytor na kopii istniejącego pliku (do testów i podglądu wyglądu)
+        var edIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--edytor", StringComparison.OrdinalIgnoreCase));
+        if (edIdx >= 0 && edIdx + 1 < e.Args.Length && File.Exists(e.Args[edIdx + 1]))
+        {
+            var session = TempFiles.NewSession();
+            var copy = Path.Combine(session, "nagranie.mp4");
+            File.Copy(e.Args[edIdx + 1], copy, true);
+            new EditorWindow(copy, session, _main.Settings).Show();
+        }
+        else if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
             _main.Show();
     }
 
@@ -86,6 +103,51 @@ public partial class App : Application
             }
         }
         catch { }
+    }
+
+    private async Task RenderScreenshotsAsync(string dir, string video)
+    {
+        Directory.CreateDirectory(dir);
+        void Save(Window w, string file)
+        {
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(w);
+            var src = (System.Windows.FrameworkElement)w.Content;
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)(src.ActualWidth * dpi.DpiScaleX), (int)(src.ActualHeight * dpi.DpiScaleY),
+                dpi.PixelsPerInchX, dpi.PixelsPerInchY, System.Windows.Media.PixelFormats.Pbgra32);
+            // tło okna + zawartość
+            var dv = new System.Windows.Media.DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(w.Background, null, new Rect(0, 0, src.ActualWidth, src.ActualHeight));
+                dc.DrawRectangle(new System.Windows.Media.VisualBrush(src), null, new Rect(0, 0, src.ActualWidth, src.ActualHeight));
+            }
+            rtb.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(dir, file));
+            enc.Save(fs);
+        }
+        try
+        {
+            _main!.WindowStartupLocation = WindowStartupLocation.Manual;
+            _main.Left = -6000; _main.Top = 0; _main.ShowActivated = false;
+            _main.Show();
+            var session = TempFiles.NewSession();
+            var copy = Path.Combine(session, "nagranie.mp4");
+            File.Copy(video, copy, true);
+            var ed = new EditorWindow(copy, session, _main.Settings)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0, ShowActivated = false,
+            };
+            ed.Show();
+            await Task.Delay(3500);
+            Save(_main, "okno-glowne.png");
+            Save(ed, "edytor.png");
+        }
+        catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "blad.txt"), ex.ToString()); }
+        _tray?.Dispose();
+        Environment.Exit(0);
     }
 
     public void ExitApp()

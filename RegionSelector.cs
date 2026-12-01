@@ -9,8 +9,10 @@ using Path = System.Windows.Shapes.Path;
 namespace Nagrywarka;
 
 /// <summary>
-/// Przyciemniona nakładka na każdym monitorze, na której przeciąga się prostokąt – jak w Narzędziu Wycinanie.
-/// Kliknięcie bez przeciągania = cały monitor. Esc / prawy przycisk = anuluj.
+/// Przyciemniona nakładka na każdym monitorze – jak w Narzędziu Wycinanie:
+///  - przeciągnij, aby zaznaczyć obszar; zaznaczenie można potem poprawiać (8 uchwytów) i przesuwać,
+///  - „● Nagraj” / Enter / dwuklik w środku = zatwierdź, „✕” / Esc / prawy przycisk = anuluj,
+///  - samo kliknięcie (bez przeciągania) = cały monitor, kliknięcie poza zaznaczeniem = nowe zaznaczenie.
 /// </summary>
 public static class RegionSelector
 {
@@ -26,32 +28,54 @@ public static class RegionSelector
             tcs.TrySetResult(region);
         }
 
+        void SelectionStarted(OverlayWindow owner)
+        {
+            foreach (var w in windows) if (w != owner) w.ClearSelection();
+        }
+
         foreach (var monitor in MonitorInfo.GetAll())
         {
-            var w = new OverlayWindow(monitor, Finish);
+            var w = new OverlayWindow(monitor, Finish, SelectionStarted);
             windows.Add(w);
             w.Show();
         }
-        // okno pod kursorem dostaje fokus (Esc)
+        // okno pod kursorem dostaje fokus (Esc / Enter)
         windows.LastOrDefault()?.Activate();
         return tcs.Task;
     }
 
+    private enum Zone { None, Inside, N, S, E, W, NE, NW, SE, SW }
+    private enum Mode { Idle, Drawing, Editing, Moving, Resizing }
+
     private sealed class OverlayWindow : Window
     {
+        private const double HandleSize = 9;
+        private const double HitTolerance = 7;
+
         private readonly MonitorInfo _monitor;
         private readonly Action<CaptureRegion?> _finish;
+        private readonly Action<OverlayWindow> _selectionStarted;
         private readonly Path _dim;
         private readonly Rectangle _selection;
         private readonly Border _sizeLabel;
         private readonly TextBlock _sizeText;
-        private Point? _start;
+        private readonly Border _hint;
+        private readonly Border _bar;
+        private readonly Canvas _canvas;
+        private readonly Dictionary<Zone, Rectangle> _handles = new();
+
+        private Mode _mode = Mode.Idle;
+        private Rect? _sel;              // zaznaczenie w DIP
+        private Point _downPos;          // gdzie wciśnięto mysz
+        private Rect _downSel;           // zaznaczenie w chwili wciśnięcia
+        private Zone _dragZone;
         private bool _done;
 
-        public OverlayWindow(MonitorInfo monitor, Action<CaptureRegion?> finish)
+        public OverlayWindow(MonitorInfo monitor, Action<CaptureRegion?> finish, Action<OverlayWindow> selectionStarted)
         {
             _monitor = monitor;
             _finish = finish;
+            _selectionStarted = selectionStarted;
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -64,7 +88,7 @@ public static class RegionSelector
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             Cursor = Cursors.Cross;
 
-            _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)), IsHitTestVisible = false };
+            _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), IsHitTestVisible = false };
             _selection = new Rectangle
             {
                 Stroke = Brushes.White,
@@ -76,18 +100,20 @@ public static class RegionSelector
             _sizeText = new TextBlock { Foreground = Brushes.White, FontSize = 12 };
             _sizeLabel = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(200, 20, 20, 20)),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 2, 6, 2),
+                Background = new SolidColorBrush(Color.FromArgb(220, 0x16, 0x17, 0x1C)),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(7, 3, 7, 3),
                 Child = _sizeText,
                 Visibility = Visibility.Collapsed,
                 IsHitTestVisible = false,
             };
-            var hint = new Border
+            _hint = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(220, 32, 32, 32)),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(14, 8, 14, 8),
+                Background = new SolidColorBrush(Color.FromArgb(235, 0x1E, 0x1F, 0x25)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 9, 16, 9),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 24, 0, 0),
@@ -96,29 +122,87 @@ public static class RegionSelector
                 {
                     Foreground = Brushes.White,
                     FontSize = 14,
-                    Text = "Przeciągnij, aby zaznaczyć obszar nagrania  ·  kliknij = cały ekran  ·  Esc = anuluj",
+                    Text = "Przeciągnij, aby zaznaczyć obszar  ·  kliknij = cały ekran  ·  Esc = anuluj",
                 },
             };
 
-            var canvas = new Canvas { IsHitTestVisible = false };
-            canvas.Children.Add(_dim);
-            canvas.Children.Add(_selection);
-            canvas.Children.Add(_sizeLabel);
+            _canvas = new Canvas();
+            _canvas.Children.Add(_dim);
+            _canvas.Children.Add(_selection);
+            foreach (var z in new[] { Zone.NW, Zone.N, Zone.NE, Zone.E, Zone.SE, Zone.S, Zone.SW, Zone.W })
+            {
+                var h = new Rectangle
+                {
+                    Width = HandleSize, Height = HandleSize,
+                    Fill = Brushes.White,
+                    Stroke = new SolidColorBrush(Color.FromRgb(0x16, 0x17, 0x1C)),
+                    StrokeThickness = 1,
+                    RadiusX = 1.5, RadiusY = 1.5,
+                    Visibility = Visibility.Collapsed,
+                    IsHitTestVisible = false,
+                };
+                _handles[z] = h;
+                _canvas.Children.Add(h);
+            }
+            _canvas.Children.Add(_sizeLabel);
+
+            _bar = BuildBar();
+            _canvas.Children.Add(_bar);
 
             var root = new Grid();
-            root.Children.Add(canvas);
-            root.Children.Add(hint);
+            root.Children.Add(_canvas);
+            root.Children.Add(_hint);
             Content = root;
 
             SourceInitialized += (_, _) => PlaceOnMonitor();
-            Loaded += (_, _) => { PlaceOnMonitor(); UpdateDim(null); };
+            Loaded += (_, _) => { PlaceOnMonitor(); Refresh(); };
             DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceOnMonitor);
-            SizeChanged += (_, _) => UpdateDim(CurrentRect());
+            SizeChanged += (_, _) => Refresh();
             MouseLeftButtonDown += OnDown;
             MouseMove += OnMove;
             MouseLeftButtonUp += OnUp;
             MouseRightButtonUp += (_, _) => Cancel();
-            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Cancel(); };
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) { Cancel(); e.Handled = true; }
+                else if (e.Key == Key.Enter && _sel != null) { Confirm(); e.Handled = true; }
+            };
+        }
+
+        // ---------- pasek „● Nagraj  ✕” przy zaznaczeniu ----------
+
+        private Border BuildBar()
+        {
+            var record = new Button { Style = (Style)Application.Current.Resources["PrimaryButton"], Padding = new Thickness(14, 6, 14, 6), Cursor = Cursors.Hand };
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x4B, 0x55)), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+            content.Children.Add(new TextBlock { Text = "Nagraj", Foreground = Brushes.White, FontWeight = FontWeights.SemiBold });
+            content.Children.Add(new TextBlock { Text = "  Enter", Foreground = new SolidColorBrush(Color.FromRgb(0xC5, 0xCA, 0xFF)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            record.Content = content;
+            record.Click += (_, _) => Confirm();
+
+            var cancel = new Button
+            {
+                Style = (Style)Application.Current.Resources["IconButton"],
+                Content = "", Width = 34, Height = 32, Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = "Anuluj (Esc)", Cursor = Cursors.Hand,
+            };
+            cancel.Click += (_, _) => Cancel();
+
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            panel.Children.Add(record);
+            panel.Children.Add(cancel);
+            return new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(245, 0x1E, 0x1F, 0x25)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(6),
+                Child = panel,
+                Visibility = Visibility.Collapsed,
+                Cursor = Cursors.Arrow,
+            };
         }
 
         private void PlaceOnMonitor()
@@ -129,6 +213,14 @@ public static class RegionSelector
                 Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }
 
+        public void ClearSelection()
+        {
+            if (_done) return;
+            _sel = null;
+            _mode = Mode.Idle;
+            Refresh();
+        }
+
         private void Cancel()
         {
             if (_done) return;
@@ -136,58 +228,213 @@ public static class RegionSelector
             _finish(null);
         }
 
+        private void Confirm()
+        {
+            if (_done || _sel is not { } r) return;
+            var px = ToPixels(r);
+            if (px.W < 32 || px.H < 32) return;
+            _done = true;
+            _finish(new CaptureRegion(_monitor, _monitor.Left + px.X, _monitor.Top + px.Y, px.W, px.H));
+        }
+
+        private void FinishWholeMonitor()
+        {
+            if (_done) return;
+            _done = true;
+            _finish(new CaptureRegion(_monitor, _monitor.Left, _monitor.Top, _monitor.Width & ~1, _monitor.Height & ~1));
+        }
+
+        // ---------- mysz ----------
+
+        private Zone HitZone(Point p)
+        {
+            if (_sel is not { } r) return Zone.None;
+            double t = HitTolerance;
+            bool nearL = Math.Abs(p.X - r.Left) <= t, nearR = Math.Abs(p.X - r.Right) <= t;
+            bool nearT = Math.Abs(p.Y - r.Top) <= t, nearB = Math.Abs(p.Y - r.Bottom) <= t;
+            bool inX = p.X >= r.Left - t && p.X <= r.Right + t, inY = p.Y >= r.Top - t && p.Y <= r.Bottom + t;
+            if (nearT && nearL) return Zone.NW;
+            if (nearT && nearR) return Zone.NE;
+            if (nearB && nearL) return Zone.SW;
+            if (nearB && nearR) return Zone.SE;
+            if (nearT && inX) return Zone.N;
+            if (nearB && inX) return Zone.S;
+            if (nearL && inY) return Zone.W;
+            if (nearR && inY) return Zone.E;
+            if (r.Contains(p)) return Zone.Inside;
+            return Zone.None;
+        }
+
+        private static Cursor CursorFor(Zone z) => z switch
+        {
+            Zone.N or Zone.S => Cursors.SizeNS,
+            Zone.E or Zone.W => Cursors.SizeWE,
+            Zone.NW or Zone.SE => Cursors.SizeNWSE,
+            Zone.NE or Zone.SW => Cursors.SizeNESW,
+            Zone.Inside => Cursors.SizeAll,
+            _ => Cursors.Cross,
+        };
+
         private void OnDown(object sender, MouseButtonEventArgs e)
         {
-            _start = e.GetPosition(this);
+            if (_done) return;
+            var p = e.GetPosition(this);
+            var zone = HitZone(p);
+            if (e.ClickCount == 2 && zone == Zone.Inside) { Confirm(); return; }
+
+            _downPos = p;
             CaptureMouse();
-            _selection.Visibility = Visibility.Visible;
-            _sizeLabel.Visibility = Visibility.Visible;
-            UpdateSelection(_start.Value);
+            if (zone == Zone.None)
+            {
+                // nowe zaznaczenie (także na innym monitorze – tamto znika)
+                _selectionStarted(this);
+                _mode = Mode.Drawing;
+                _sel = new Rect(p, p);
+            }
+            else
+            {
+                _downSel = _sel!.Value;
+                _dragZone = zone;
+                _mode = zone == Zone.Inside ? Mode.Moving : Mode.Resizing;
+            }
+            Refresh();
         }
 
         private void OnMove(object sender, MouseEventArgs e)
         {
-            if (_start == null) return;
-            UpdateSelection(e.GetPosition(this));
+            var p = e.GetPosition(this);
+            switch (_mode)
+            {
+                case Mode.Drawing:
+                    _sel = Clamp(new Rect(_downPos, p));
+                    Refresh();
+                    break;
+                case Mode.Moving:
+                {
+                    var r = _downSel;
+                    double x = Math.Clamp(r.X + p.X - _downPos.X, 0, Math.Max(0, ActualWidth - r.Width));
+                    double y = Math.Clamp(r.Y + p.Y - _downPos.Y, 0, Math.Max(0, ActualHeight - r.Height));
+                    _sel = new Rect(x, y, r.Width, r.Height);
+                    Refresh();
+                    break;
+                }
+                case Mode.Resizing:
+                    _sel = Resize(_downSel, _dragZone, p.X - _downPos.X, p.Y - _downPos.Y);
+                    Refresh();
+                    break;
+                default:
+                    Cursor = CursorFor(HitZone(p));
+                    break;
+            }
         }
 
-        private Point _current;
-
-        private Rect? CurrentRect()
+        private void OnUp(object sender, MouseButtonEventArgs e)
         {
-            if (_start is not { } s) return null;
-            var x1 = Math.Clamp(Math.Min(s.X, _current.X), 0, ActualWidth);
-            var y1 = Math.Clamp(Math.Min(s.Y, _current.Y), 0, ActualHeight);
-            var x2 = Math.Clamp(Math.Max(s.X, _current.X), 0, ActualWidth);
-            var y2 = Math.Clamp(Math.Max(s.Y, _current.Y), 0, ActualHeight);
-            return new Rect(x1, y1, x2 - x1, y2 - y1);
+            if (_done || _mode == Mode.Idle || _mode == Mode.Editing) return;
+            ReleaseMouseCapture();
+            var mode = _mode;
+            _mode = Mode.Editing;
+
+            if (mode == Mode.Drawing)
+            {
+                var px = ToPixels(_sel ?? Rect.Empty);
+                if (px.W < 8 && px.H < 8)
+                {
+                    FinishWholeMonitor(); // samo kliknięcie – cały monitor
+                    return;
+                }
+                if (px.W < 32 || px.H < 32)
+                {
+                    // za mały obszar – zaczynamy od nowa
+                    _sel = null;
+                    _mode = Mode.Idle;
+                }
+            }
+            Refresh();
+            Cursor = CursorFor(HitZone(e.GetPosition(this)));
         }
 
-        private void UpdateSelection(Point p)
+        private Rect Clamp(Rect r)
         {
-            _current = p;
-            var r = CurrentRect()!.Value;
+            double x1 = Math.Clamp(r.Left, 0, ActualWidth), y1 = Math.Clamp(r.Top, 0, ActualHeight);
+            double x2 = Math.Clamp(r.Right, 0, ActualWidth), y2 = Math.Clamp(r.Bottom, 0, ActualHeight);
+            return new Rect(new Point(x1, y1), new Point(x2, y2));
+        }
+
+        private Rect Resize(Rect r, Zone z, double dx, double dy)
+        {
+            const double min = 24;
+            double l = r.Left, t = r.Top, rr = r.Right, b = r.Bottom;
+            if (z is Zone.W or Zone.NW or Zone.SW) l = Math.Clamp(l + dx, 0, rr - min);
+            if (z is Zone.E or Zone.NE or Zone.SE) rr = Math.Clamp(rr + dx, l + min, ActualWidth);
+            if (z is Zone.N or Zone.NW or Zone.NE) t = Math.Clamp(t + dy, 0, b - min);
+            if (z is Zone.S or Zone.SW or Zone.SE) b = Math.Clamp(b + dy, t + min, ActualHeight);
+            return new Rect(new Point(l, t), new Point(rr, b));
+        }
+
+        // ---------- rysowanie ----------
+
+        private void Refresh()
+        {
+            var full = new RectangleGeometry(new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1)));
+            if (_sel is not { } r || r.Width < 1 || r.Height < 1)
+            {
+                _dim.Data = full;
+                _selection.Visibility = Visibility.Collapsed;
+                _sizeLabel.Visibility = Visibility.Collapsed;
+                _bar.Visibility = Visibility.Collapsed;
+                foreach (var h in _handles.Values) h.Visibility = Visibility.Collapsed;
+                _hint.Visibility = Visibility.Visible;
+                return;
+            }
+
+            _hint.Visibility = Visibility.Collapsed;
+            _dim.Data = new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(r));
             Canvas.SetLeft(_selection, r.X);
             Canvas.SetTop(_selection, r.Y);
             _selection.Width = r.Width;
             _selection.Height = r.Height;
+            _selection.Visibility = Visibility.Visible;
+
             var px = ToPixels(r);
             _sizeText.Text = $"{px.W} × {px.H}";
+            _sizeLabel.Visibility = Visibility.Visible;
             Canvas.SetLeft(_sizeLabel, r.X);
-            Canvas.SetTop(_sizeLabel, r.Y > 26 ? r.Y - 24 : r.Bottom + 4);
-            UpdateDim(r);
-        }
+            Canvas.SetTop(_sizeLabel, r.Y > 30 ? r.Y - 28 : r.Y + 6);
 
-        private void UpdateDim(Rect? hole)
-        {
-            var full = new RectangleGeometry(new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1)));
-            _dim.Data = hole is { } h
-                ? new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(h))
-                : full;
+            bool editing = _mode != Mode.Drawing;
+            foreach (var (z, h) in _handles)
+            {
+                var c = z switch
+                {
+                    Zone.NW => r.TopLeft, Zone.N => new Point(r.X + r.Width / 2, r.Top), Zone.NE => r.TopRight,
+                    Zone.E => new Point(r.Right, r.Y + r.Height / 2), Zone.SE => r.BottomRight,
+                    Zone.S => new Point(r.X + r.Width / 2, r.Bottom), Zone.SW => r.BottomLeft,
+                    _ => new Point(r.Left, r.Y + r.Height / 2),
+                };
+                Canvas.SetLeft(h, c.X - HandleSize / 2);
+                Canvas.SetTop(h, c.Y - HandleSize / 2);
+                h.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            // pasek przy zaznaczeniu: pod nim, a gdy brak miejsca – nad nim albo w środku przy dolnej krawędzi
+            _bar.Visibility = _mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+            if (_bar.Visibility == Visibility.Visible)
+            {
+                _bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                var bw = _bar.DesiredSize.Width; var bh = _bar.DesiredSize.Height;
+                double x = Math.Clamp(r.Right - bw, 8, Math.Max(8, ActualWidth - bw - 8));
+                double y = r.Bottom + 10;
+                if (y + bh > ActualHeight - 8) y = r.Top - bh - 10;
+                if (y < 8) y = r.Bottom - bh - 10;
+                Canvas.SetLeft(_bar, x);
+                Canvas.SetTop(_bar, y);
+            }
         }
 
         private (int X, int Y, int W, int H) ToPixels(Rect r)
         {
+            if (r.IsEmpty) return (0, 0, 0, 0);
             var dpi = VisualTreeHelper.GetDpi(this);
             int x = (int)Math.Round(r.X * dpi.DpiScaleX);
             int y = (int)Math.Round(r.Y * dpi.DpiScaleY);
@@ -199,37 +446,6 @@ public static class RegionSelector
             h = Math.Min(h, _monitor.Height - y);
             // wymiary parzyste – wymagane przez yuv420p
             return (x, y, w & ~1, h & ~1);
-        }
-
-        private void OnUp(object sender, MouseButtonEventArgs e)
-        {
-            if (_start == null || _done) return;
-            _current = e.GetPosition(this);
-            ReleaseMouseCapture();
-            var rect = CurrentRect()!.Value;
-            var px = ToPixels(rect);
-
-            CaptureRegion region;
-            if (px.W < 8 && px.H < 8)
-            {
-                // samo kliknięcie – cały monitor
-                region = new CaptureRegion(_monitor, _monitor.Left, _monitor.Top, _monitor.Width & ~1, _monitor.Height & ~1);
-            }
-            else
-            {
-                if (px.W < 32 || px.H < 32)
-                {
-                    // za mały obszar – zaczynamy od nowa
-                    _start = null;
-                    _selection.Visibility = Visibility.Collapsed;
-                    _sizeLabel.Visibility = Visibility.Collapsed;
-                    UpdateDim(null);
-                    return;
-                }
-                region = new CaptureRegion(_monitor, _monitor.Left + px.X, _monitor.Top + px.Y, px.W, px.H);
-            }
-            _done = true;
-            _finish(region);
         }
     }
 }

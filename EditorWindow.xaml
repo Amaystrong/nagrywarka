@@ -2,74 +2,168 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Nagrywarka"
-        Title="Nagrywarka – przytnij i wyślij" Width="960" Height="720" MinWidth="640" MinHeight="480"
-        WindowStartupLocation="CenterScreen" Background="#1E1E1E" Foreground="White">
-    <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="14,7"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="FontSize" Value="13"/>
-        </Style>
-        <Style TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-    </Window.Resources>
-    <Grid Margin="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        Title="Nagrywarka — przytnij i wyślij" Width="980" Height="780" MinWidth="720" MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="Black" CornerRadius="4">
-            <Grid>
-                <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
-                              ScrubbingEnabled="True" Stretch="Uniform"/>
-                <TextBlock x:Name="PreviewError" Visibility="Collapsed" Foreground="#AAA" TextWrapping="Wrap"
-                           HorizontalAlignment="Center" Margin="20"
-                           Text="Podgląd niedostępny w tym systemie, ale przycinanie i konwersja działają normalnie."/>
-            </Grid>
-        </Border>
+            <local:TitleBar Title="Nagrywarka — przytnij i wyślij"/>
 
-        <local:TrimSlider x:Name="Timeline" Grid.Row="1" Margin="0,10,0,0"/>
+            <Grid Grid.Row="1" Margin="16,4,16,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>     <!-- podgląd -->
+                    <RowDefinition Height="Auto"/>  <!-- czasy -->
+                    <RowDefinition Height="Auto"/>  <!-- oś czasu -->
+                    <RowDefinition Height="Auto"/>  <!-- odtwarzanie -->
+                    <RowDefinition Height="Auto"/>  <!-- linia -->
+                    <RowDefinition Height="Auto"/>  <!-- karty celu -->
+                    <RowDefinition Height="Auto"/>  <!-- ustawienia -->
+                    <RowDefinition Height="Auto"/>  <!-- przyciski -->
+                    <RowDefinition Height="Auto"/>  <!-- dół -->
+                </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="2" Margin="0,8,0,0" LastChildFill="False">
-            <Button x:Name="PlayButton" Content="▶  Odtwórz" Click="PlayButton_Click" Width="110"/>
-            <Button Content="[ Początek tutaj" Click="SetStart_Click" ToolTip="Ustaw początek w miejscu odtwarzania (klawisz I)"/>
-            <Button Content="Koniec tutaj ]" Click="SetEnd_Click" ToolTip="Ustaw koniec w miejscu odtwarzania (klawisz O)"/>
-            <TextBlock x:Name="TimeText" Margin="8,0,0,0" FontFamily="Consolas" FontSize="13" Foreground="#DDD"/>
-            <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
-                <TextBlock x:Name="LengthText" HorizontalAlignment="Right" FontSize="20" FontWeight="SemiBold" Foreground="#FFC800"/>
-                <TextBlock x:Name="RangeText" HorizontalAlignment="Right" FontFamily="Consolas" FontSize="12" Foreground="#BBB"/>
-            </StackPanel>
-        </DockPanel>
+                <!-- Podgląd -->
+                <Border Grid.Row="0" Background="Black" CornerRadius="8" ClipToBounds="True" MinHeight="200">
+                    <Grid>
+                        <StackPanel x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE7F4;" Style="{StaticResource IconText}" FontSize="40" Foreground="{StaticResource DimTextBrush}"/>
+                            <TextBlock Text="Podgląd nagrania" Margin="0,10,0,0" Foreground="{StaticResource DimTextBrush}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                        <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                                      ScrubbingEnabled="True" Stretch="Uniform"/>
+                        <TextBlock x:Name="PreviewError" Visibility="Collapsed" Foreground="#AAA" TextWrapping="Wrap"
+                                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"
+                                   Text="Podgląd niedostępny w tym systemie, ale przycinanie i konwersja działają normalnie."/>
+                    </Grid>
+                </Border>
 
-        <Border Grid.Row="3" Margin="0,12,0,0" Padding="12" Background="#2A2A2A" CornerRadius="6">
-            <StackPanel>
-                <DockPanel LastChildFill="False">
-                    <TextBlock Text="Cel:" Margin="0,0,8,0" FontSize="13"/>
-                    <ComboBox x:Name="TargetBox" Width="190" SelectionChanged="TargetBox_SelectionChanged"/>
-                    <Button x:Name="ConvertButton" Margin="12,0,8,0" Click="ConvertButton_Click" FontWeight="SemiBold"
-                            Background="#0067C0" Foreground="White" BorderBrush="#0067C0"
-                            Content="Konwertuj i kopiuj do schowka  (Enter)"/>
-                    <Button x:Name="SaveButton" Content="Zapisz jako…" Click="SaveButton_Click" IsEnabled="False"/>
-                    <Button x:Name="ShowFolderButton" Content="Pokaż plik" Click="ShowFolderButton_Click" IsEnabled="False"/>
-                    <Button DockPanel.Dock="Right" Margin="0" Content="Zapisz oryginał…" Click="SaveOriginal_Click"
-                            ToolTip="Zapisz pełne nagranie bez przycinania i konwersji"/>
+                <!-- Czas początku / końca -->
+                <Grid Grid.Row="1" Margin="2,14,2,0">
+                    <TextBlock x:Name="StartTimeText" FontSize="18" Foreground="#C9CAD2" Text="00:00.0"/>
+                    <TextBlock x:Name="EndTimeText" FontSize="18" Foreground="#C9CAD2" HorizontalAlignment="Right" Text="00:00.0"/>
+                </Grid>
+
+                <local:TrimSlider x:Name="Timeline" Grid.Row="2" Margin="0,4,0,0"/>
+
+                <!-- Odtwarzanie -->
+                <DockPanel Grid.Row="3" Margin="0,8,0,0" LastChildFill="False">
+                    <Button x:Name="PlayButton" Style="{StaticResource IconButton}" Content="&#xE768;" Click="PlayButton_Click" ToolTip="Odtwórz / pauza (Spacja)"/>
+                    <Button Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="SetStart_Click" ToolTip="Początek tutaj (I)">
+                        <TextBlock Text="[⇤" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold"/>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="SetEnd_Click" ToolTip="Koniec tutaj (O)">
+                        <TextBlock Text="⇥]" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold"/>
+                    </Button>
+                    <TextBlock x:Name="TimeText" Margin="14,0,0,0" FontFamily="Consolas" FontSize="14" Foreground="{StaticResource SubtextBrush}"
+                               VerticalAlignment="Center" Text="00:00.0 / 00:00.0"/>
+                    <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                        <TextBlock x:Name="LengthText" HorizontalAlignment="Right" FontSize="26" FontWeight="SemiBold"
+                                   Foreground="{StaticResource AccentLightBrush}" ToolTip="Długość po przycięciu"/>
+                        <TextBlock x:Name="RangeText" HorizontalAlignment="Right" FontSize="11" Foreground="{StaticResource DimTextBrush}"/>
+                    </StackPanel>
                 </DockPanel>
-                <TextBlock x:Name="SettingsText" Margin="0,8,0,0" Foreground="#AAA" FontSize="12"/>
-                <ProgressBar x:Name="Progress" Height="6" Margin="0,10,0,0" Minimum="0" Maximum="100" Visibility="Collapsed"/>
-                <TextBlock x:Name="StatusText" Margin="0,8,0,0" FontSize="14" TextWrapping="Wrap"/>
-            </StackPanel>
-        </Border>
 
-        <Expander Grid.Row="4" Header="Szczegóły konwersji" Margin="0,8,0,0" Foreground="#CCC">
-            <TextBox x:Name="LogBox" Height="130" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
-                     Background="#111" Foreground="#CCC" BorderThickness="0" VerticalScrollBarVisibility="Auto"
-                     TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto"/>
-        </Expander>
-    </Grid>
+                <Border Grid.Row="4" Height="1" Background="{StaticResource BorderBrush}" Margin="0,12,0,12"/>
+
+                <!-- Cel: karty -->
+                <UniformGrid Grid.Row="5" Rows="1" Columns="3">
+                    <RadioButton x:Name="DiscordCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="0,0,6,0" Checked="TargetCard_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="{StaticResource DiscordLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="Discord" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="20 MB" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="MessengerCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="{StaticResource MessengerLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="Messenger" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="25 MB" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="CustomCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
+                                <TextBlock Text="&#xE9E9;" Style="{StaticResource IconText}" Foreground="{StaticResource AccentLightBrush}"/>
+                            </Border>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="Własny" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock x:Name="CustomCardText" Text="Ustaw limit" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                                <StackPanel x:Name="CustomLimitPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,2,0,0">
+                                    <TextBox x:Name="CustomLimitBox" Width="64" Padding="4,1" FontSize="12"
+                                             LostFocus="CustomLimit_Commit" KeyDown="CustomLimit_KeyDown"/>
+                                    <TextBlock Text="MB" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                </UniformGrid>
+
+                <!-- Podsumowanie ustawień -->
+                <DockPanel Grid.Row="6" Margin="2,12,0,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="32" Height="32" Content="&#xE9E9;"
+                            Click="OpenSettings_Click" ToolTip="Ustawienia konwersji (kodek, FPS, rozdzielczość, prędkość)"/>
+                    <TextBlock x:Name="SettingsText" Foreground="{StaticResource SubtextBrush}" FontSize="13" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+
+                <!-- Konwersja -->
+                <Grid Grid.Row="7" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid>
+                        <Button x:Name="ConvertButton" Style="{StaticResource PrimaryButton}" Height="46" Click="ConvertButton_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="ConvertIcon" Text="&#xE8C8;" Style="{StaticResource IconText}" Foreground="White" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="ConvertLabel" Text="Konwertuj i kopiuj do schowka" Foreground="White"/>
+                                <TextBlock Text="  Enter" Foreground="#C5CAFF" FontWeight="Normal" FontSize="12" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <ProgressBar x:Name="Progress" VerticalAlignment="Bottom" Margin="10,0,10,5" Height="3"
+                                     Minimum="0" Maximum="100" Visibility="Collapsed" Foreground="White" IsHitTestVisible="False"/>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                        <Button x:Name="SaveButton" Style="{StaticResource IconButton}" Width="46" Height="46" Content="&#xE74E;"
+                                Click="SaveButton_Click" IsEnabled="False" ToolTip="Zapisz jako…"/>
+                        <Button x:Name="ShowFolderButton" Style="{StaticResource IconButton}" Width="46" Height="46" Margin="6,0,0,0" Content="&#xE838;"
+                                Click="ShowFolderButton_Click" IsEnabled="False" ToolTip="Pokaż plik"/>
+                        <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Width="46" Height="46" Margin="6,0,0,0" Content="&#xE712;"
+                                Click="MoreButton_Click" ToolTip="Więcej">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Zapisz oryginał… (bez przycinania i konwersji)" Click="SaveOriginal_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Szczegóły + status -->
+                <Grid Grid.Row="8" Margin="0,12,0,0">
+                    <Expander x:Name="DetailsExpander" Header="Szczegóły konwersji" VerticalAlignment="Top">
+                        <TextBox x:Name="LogBox" Height="120" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                                 Background="#111216" Foreground="#C9CAD2" VerticalScrollBarVisibility="Auto"
+                                 TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto"/>
+                    </Expander>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" MaxWidth="620">
+                        <TextBlock x:Name="StatusIcon" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,8,0"
+                                   Foreground="{StaticResource SuccessBrush}" Text="&#xE73E;" RenderTransformOrigin="0.5,0.5">
+                            <TextBlock.RenderTransform><RotateTransform x:Name="SpinRotate"/></TextBlock.RenderTransform>
+                        </TextBlock>
+                        <TextBlock x:Name="StatusText" FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource SubtextBrush}" Text="Gotowy"/>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

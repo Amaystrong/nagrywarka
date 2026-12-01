@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -14,9 +14,9 @@ public sealed class TrimSlider : Grid
     private const double MinLength = 0.3; // minimalna długość wyciętego fragmentu (s)
 
     private readonly Canvas _canvas = new() { Background = Brushes.Transparent, ClipToBounds = false };
-    private readonly Rectangle _track = new() { Fill = new SolidColorBrush(Color.FromRgb(60, 60, 60)), RadiusX = 3, RadiusY = 3 };
-    private readonly Rectangle _selected = new() { Fill = new SolidColorBrush(Color.FromArgb(160, 0, 120, 215)) };
-    private readonly Rectangle _playhead = new() { Fill = Brushes.White, Width = 2, IsHitTestVisible = false };
+    private readonly Rectangle _track = new() { Fill = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)), RadiusX = 7, RadiusY = 7 };
+    private readonly Rectangle _selected = new() { Fill = new SolidColorBrush(Color.FromRgb(0x58, 0x65, 0xF2)), RadiusX = 7, RadiusY = 7 };
+    private readonly Rectangle _playhead = new() { Fill = Brushes.White, Width = 2, RadiusX = 1, RadiusY = 1, IsHitTestVisible = false };
     private readonly Thumb _startThumb, _endThumb;
 
     private double _duration = 1, _start, _end = 1, _position;
@@ -41,7 +41,7 @@ public sealed class TrimSlider : Grid
 
     public TrimSlider()
     {
-        Height = 48;
+        Height = 40;
         _startThumb = MakeThumb();
         _endThumb = MakeThumb();
         _canvas.Children.Add(_track);
@@ -91,12 +91,20 @@ public sealed class TrimSlider : Grid
     {
         var tpl = new ControlTemplate(typeof(Thumb));
         var b = new FrameworkElementFactory(typeof(Border));
-        b.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(255, 200, 0)));
-        b.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
-        b.SetValue(Border.BorderBrushProperty, Brushes.Black);
-        b.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        b.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x9A, 0xA2, 0xFF)));
+        b.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        b.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x16, 0x17, 0x1C)));
+        b.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+        // dwie pionowe kreski – „uchwyt”
+        var grip = new FrameworkElementFactory(typeof(TextBlock));
+        grip.SetValue(TextBlock.TextProperty, "‖");
+        grip.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0x3B, 0x42, 0xA8)));
+        grip.SetValue(TextBlock.FontSizeProperty, 11.0);
+        grip.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        grip.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        b.AppendChild(grip);
         tpl.VisualTree = b;
-        return new Thumb { Template = tpl, Width = 12, Height = 44, Cursor = Cursors.SizeWE };
+        return new Thumb { Template = tpl, Width = 14, Height = 34, Cursor = Cursors.SizeWE };
     }
 
     private double Usable => Math.Max(1, ActualWidth - 2 * Pad);
@@ -107,18 +115,18 @@ public sealed class TrimSlider : Grid
     {
         if (ActualWidth <= 0) return;
         double h = ActualHeight > 0 ? ActualHeight : Height;
-        double trackTop = h / 2 - 10;
+        double trackTop = h / 2 - 7;
 
         Canvas.SetLeft(_track, Pad); Canvas.SetTop(_track, trackTop);
-        _track.Width = Usable; _track.Height = 20;
+        _track.Width = Usable; _track.Height = 14;
 
         Canvas.SetLeft(_selected, X(_start)); Canvas.SetTop(_selected, trackTop);
-        _selected.Width = Math.Max(0, X(_end) - X(_start)); _selected.Height = 20;
+        _selected.Width = Math.Max(0, X(_end) - X(_start)); _selected.Height = 14;
 
         Canvas.SetLeft(_startThumb, X(_start) - _startThumb.Width / 2); Canvas.SetTop(_startThumb, h / 2 - _startThumb.Height / 2);
         Canvas.SetLeft(_endThumb, X(_end) - _endThumb.Width / 2); Canvas.SetTop(_endThumb, h / 2 - _endThumb.Height / 2);
 
-        Canvas.SetLeft(_playhead, X(_position) - 1); Canvas.SetTop(_playhead, 0);
-        _playhead.Height = h;
+        Canvas.SetLeft(_playhead, X(_position) - 1); Canvas.SetTop(_playhead, 2);
+        _playhead.Height = h - 4;
     }
 }
