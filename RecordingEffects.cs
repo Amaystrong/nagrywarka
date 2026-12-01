@@ -72,10 +72,12 @@ public sealed class RecordingEffects : IDisposable
         {
             _highlight = EffectWindow.Highlight(ParseColor(_settings.HighlightColor), Math.Clamp(_settings.HighlightOpacity, 10, 60) / 100.0);
             _highlight.Show();
-            if (GetCursorPos(out var p)) MoveHighlight(p.X, p.Y, wake: false); // na start niewidoczne – pojawi się przy ruchu
+            if (GetCursorPos(out var p)) { _lastX = p.X; _lastY = p.Y; MoveHighlight(p.X, p.Y, wake: false); } // na start niewidoczne
             _idle.Tick += (_, _) => { _idle.Stop(); _highlight?.FadeTo(0, 300); };
+            // pozycja co klatkę renderowania (bez wygładzania) – z rzeczywistej pozycji kursora, nie z surowych ruchów myszy
+            System.Windows.Media.CompositionTarget.Rendering += OnFrame;
         }
-        if (_settings.EffectCursor || _settings.EffectClicks)
+        if (_settings.EffectClicks)
             _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hmod, 0);
         if (_settings.EffectKeys)
         {
@@ -93,8 +95,7 @@ public sealed class RecordingEffects : IDisposable
         {
             var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             int msg = wParam.ToInt32();
-            if (msg == WM_MOUSEMOVE) MoveHighlight(m.pt.X, m.pt.Y, wake: true);
-            else if (_settings.EffectClicks && msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
+            if (_settings.EffectClicks && msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
             {
                 var color = msg switch
                 {
@@ -107,6 +108,32 @@ public sealed class RecordingEffects : IDisposable
             }
         }
         return CallNextHookEx(_mouseHook, code, wParam, lParam);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT pt; }
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO ci);
+
+    private int _lastX = int.MinValue, _lastY = int.MinValue;
+    private bool _cursorHidden;
+
+    /// <summary>
+    /// Co klatkę: znacznik dokładnie tam, gdzie jest kursor. Gdy kursor jest ukryty (gra, np. Minecraft, chowa go
+    /// i centruje mysz) – znacznika nie pokazujemy, bo nie ma czego podświetlać (efekty kliknięć działają dalej).
+    /// </summary>
+    private void OnFrame(object? sender, EventArgs e)
+    {
+        if (_disposed || _highlight == null) return;
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci)) return;
+        if ((ci.flags & 1) == 0) // CURSOR_SHOWING nie ustawione = kursor ukryty
+        {
+            if (!_cursorHidden) { _cursorHidden = true; _idle.Stop(); _highlight.FadeTo(0, 120); }
+            return;
+        }
+        _cursorHidden = false;
+        if (ci.pt.X == _lastX && ci.pt.Y == _lastY) return;
+        _lastX = ci.pt.X; _lastY = ci.pt.Y;
+        MoveHighlight(ci.pt.X, ci.pt.Y, wake: true);
     }
 
     /// <summary>Podświetlenie widać tylko w ruchu: pojawia się (120 ms), a po ~0,6 s bezruchu znika (300 ms).</summary>
@@ -218,6 +245,7 @@ public sealed class RecordingEffects : IDisposable
         _disposed = true;
         if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
         if (_keyHook != IntPtr.Zero) { UnhookWindowsHookEx(_keyHook); _keyHook = IntPtr.Zero; }
+        System.Windows.Media.CompositionTarget.Rendering -= OnFrame;
         _idle.Stop();
         _highlight?.Close();
         _keys?.Close();

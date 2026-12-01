@@ -119,10 +119,18 @@ public sealed class RecordingToolbar : Window
             Child = _panel,
         };
 
-        PreviewKeyDown += (_, e) =>
+        // Pasek nie bierze fokusu ani klawiszy (Esc ma trafić do gry, np. żeby zamknąć jej menu przed startem);
+        // odliczanie / nagranie anuluje się tylko przyciskiem ✕ / 🗑.
+        ShowActivated = false;
+        SourceInitialized += (_, _) =>
         {
-            if (e.Key == Key.Escape) _cancelBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if (e.Key == Key.Enter && _startTcs is { Task.IsCompleted: false }) _startTcs.TrySetResult(true);
+            var h = new WindowInteropHelper(this).Handle;
+            Native.AddExStyle(h, Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW);
+            HwndSource.FromHwnd(h)?.AddHook((IntPtr hwnd, int msg, IntPtr wp, IntPtr lp, ref bool handled) =>
+            {
+                if (msg == 0x0021 /* WM_MOUSEACTIVATE */) { handled = true; return new IntPtr(3 /* MA_NOACTIVATE */); }
+                return IntPtr.Zero;
+            });
         };
         MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is Border or StackPanel or TextBlock) try { DragMove(); } catch { } };
 
@@ -184,14 +192,13 @@ public sealed class RecordingToolbar : Window
         var m = _region.Monitor;
         int x = m.WorkLeft + (m.WorkRight - m.WorkLeft - w) / 2;
         int y = m.WorkTop + (int)Math.Round(16 * dpi.DpiScaleY);
-        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
+        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
     /// <summary>Czeka na kliknięcie Start (true) albo anulowanie (false).</summary>
     public Task<bool> WaitForStartAsync()
     {
         _startTcs = new TaskCompletionSource<bool>();
-        Activate();
         return _startTcs.Task;
     }
 
@@ -294,7 +301,7 @@ public sealed class CountdownWindow : Window
         _box = new Border
         {
             Width = 140, Height = 140, CornerRadius = new CornerRadius(28),
-            Background = new SolidColorBrush(Color.FromArgb(170, 0x16, 0x17, 0x1C)),
+            Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x1E, 0x1E, 0x1E)), // ~90% krycia – cyfra czytelna też na jasnym tle
             BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             RenderTransformOrigin = new Point(0.5, 0.5),

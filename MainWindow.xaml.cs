@@ -140,7 +140,11 @@ public partial class MainWindow : Window
     private void OnHotkey()
     {
         if (_stopTcs != null) _stopTcs.TrySetResult(true);  // nagrywa -> stop
-        else if (!_busy) _ = NewRecordingAsync();           // nic się nie dzieje -> nowe nagranie
+        else if (!_busy)
+        {
+            _prevForeground = ForeignForeground();         // np. gra – po „Nagraj” oddajemy jej fokus (Esc zamknie menu gry)
+            _ = NewRecordingAsync();
+        }
     }
 
     // ---------- praca w tle (zasobnik) ----------
@@ -268,7 +272,34 @@ public partial class MainWindow : Window
 
     // ---------- nagrywanie ----------
 
-    private void RecordButton_Click(object sender, RoutedEventArgs e) => _ = NewRecordingAsync();
+    private void RecordButton_Click(object sender, RoutedEventArgs e)
+    {
+        _prevForeground = IntPtr.Zero;
+        _ = NewRecordingAsync();
+    }
+
+    // ---------- fokus okna sprzed skrótu ----------
+
+    private IntPtr _prevForeground;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+
+    /// <summary>Aktywne okno innego programu albo Zero, gdy aktywne jest okno Nagrywarki.</summary>
+    private static IntPtr ForeignForeground()
+    {
+        var h = GetForegroundWindow();
+        if (h == IntPtr.Zero) return IntPtr.Zero;
+        GetWindowThreadProcessId(h, out var pid);
+        return pid == (uint)Environment.ProcessId ? IntPtr.Zero : h;
+    }
+
+    private static void RestoreForeground(IntPtr h)
+    {
+        if (h != IntPtr.Zero && IsWindow(h) && GetForegroundWindow() != h) SetForegroundWindow(h);
+    }
 
     private async Task NewRecordingAsync()
     {
@@ -311,8 +342,9 @@ public partial class MainWindow : Window
             _toolbar = new RecordingToolbar(region);
             _toolbar.Show();
 
-            // obszar zatwierdzony już w zaznaczaniu („● Nagraj”) – od razu odliczanie (✕ / Esc anuluje)
-            _toolbar.Activate();
+            // obszar zatwierdzony już w zaznaczaniu („● Nagraj”) – od razu odliczanie. Fokus wraca do okna sprzed skrótu
+            // (np. gry), żeby Esc zamykał menu gry; odliczanie anuluje tylko ✕ na pasku (pasek nie bierze fokusu ani klawiszy).
+            RestoreForeground(_prevForeground);
             if (!await _toolbar.CountdownAsync(2)) { Restore(previousState, wasVisible); return; }
 
             session = TempFiles.NewSession();

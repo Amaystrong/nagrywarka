@@ -29,12 +29,13 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
 2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj). Zaznaczenie można poprawiać
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
-3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 2-1 – duża cyfra na środku obszaru, niewidoczna na nagraniu (✕ anuluje) → nagrywa.
+3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 2-1 – duża cyfra na środku obszaru, niewidoczna na nagraniu; fokus wraca do gry / programu, więc Esc
+   zamknie np. menu gry (odliczanie anuluje tylko ✕ na pasku) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
    Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M) oraz efektów do poradników:
    podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor, rozmiar i widoczność w oknie głównym).
    Przełączniki na pasku działają tylko dla tego jednego nagrania – domyślne wartości ustawiasz w oknie głównym.
-   Podświetlenie kursora widać tylko w ruchu (w bezruchu po ~0,6 s znika).
+   Podświetlenie kursora widać tylko w ruchu (w bezruchu po ~0,6 s znika) i nie pokazuje się, gdy gra ukrywa kursor.
    Klawisze: domyślnie tylko skróty z Ctrl / Alt / Win i klawisze specjalne – zwykłe litery (np. hasła) nie są pokazywane,
    chyba że włączysz „Pokazuj wszystkie klawisze”. Nic nie jest zapisywane na dysku.
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
