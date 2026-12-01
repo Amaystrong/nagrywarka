@@ -241,7 +241,7 @@ public partial class MainWindow : Window
 
     // ---------- ustawienia ----------
 
-    private static void Fill<T>(ComboBox box, IEnumerable<(string Label, T Value)> items, T selected)
+    internal static void Fill<T>(ComboBox box, IEnumerable<(string Label, T Value)> items, T selected)
     {
         box.Items.Clear();
         foreach (var (label, value) in items)
@@ -253,7 +253,7 @@ public partial class MainWindow : Window
         if (box.SelectedItem == null && box.Items.Count > 0) box.SelectedIndex = 0;
     }
 
-    private static T Selected<T>(ComboBox box, T fallback) =>
+    internal static T Selected<T>(ComboBox box, T fallback) =>
         box.SelectedItem is ComboBoxItem { Tag: T v } ? v : fallback;
 
     private void FillControls()
@@ -269,22 +269,6 @@ public partial class MainWindow : Window
         Fill(TargetBox, AppSettings.TargetOrder.Select(t => (s.TargetLabel(t), t)), s.Target);
         CustomLimitBox.Text = s.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
         UpdatesBox.IsChecked = s.CheckUpdates;
-        Fill(CodecBox, new[]
-        {
-            ("AV1 – najmniejszy plik", VideoCodec.AV1),
-            ("HEVC – mniejszy plik, słabsza zgodność", VideoCodec.HEVC),
-            ("H.264 – najlepsza zgodność", VideoCodec.H264),
-        }, s.Codec);
-        IncludeAudioBox.IsChecked = s.IncludeAudio;
-        Fill(FpsBox, new[] { ("Auto (wg długości)", "auto"), ("60", "60"), ("30", "30"), ("15", "15"), ("10", "10"), ("7.5", "7.5"), ("5", "5") }, s.Fps);
-        Fill(HeightBox, new[]
-        {
-            ("Oryginalna", 0), ("Auto (wg długości)", -1), ("1080p", 1080), ("900p", 900),
-            ("720p", 720), ("540p", 540), ("480p", 480),
-        }, s.MaxHeight);
-        Fill(SpeedBox, new[] { 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }
-            .Select(v => (v.ToString("0.00", CultureInfo.InvariantCulture) + "x", v)), s.Speed);
-
         ConvertNowBox.IsChecked = s.ConvertImmediately;
         AutoSaveBox.IsChecked = s.AutoSaveCopy;
         FolderBox.Text = s.AutoSaveFolder;
@@ -306,11 +290,6 @@ public partial class MainWindow : Window
         s.ShowCursor = CursorBox.IsChecked == true;
         s.RecordFps = Selected(RecordFpsBox, 30);
         s.Target = Selected(TargetBox, TargetPlatform.Discord);
-        s.Codec = Selected(CodecBox, VideoCodec.AV1);
-        s.IncludeAudio = IncludeAudioBox.IsChecked == true;
-        s.Fps = Selected(FpsBox, "30");
-        s.MaxHeight = Selected(HeightBox, 0);
-        s.Speed = Selected(SpeedBox, 1.0);
         s.ConvertImmediately = ConvertNowBox.IsChecked == true;
         s.AutoSaveCopy = AutoSaveBox.IsChecked == true;
         s.CheckUpdates = UpdatesBox.IsChecked == true;

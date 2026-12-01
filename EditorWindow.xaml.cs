@@ -207,10 +207,18 @@ public partial class EditorWindow : Window
         CustomLimitBox.Text = _settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
     }
 
-    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    /// <summary>Zmiana kodeka / dźwięku / FPS / rozdzielczości / prędkości w edytorze.</summary>
+    private void Option_Changed(object sender, RoutedEventArgs e)
     {
-        var main = Application.Current.Windows.OfType<MainWindow>().FirstOrDefault();
-        main?.ShowFromTray();
+        if (_loadingUi || !IsInitialized) return;
+        _settings.Codec = MainWindow.Selected(CodecBox, VideoCodec.AV1);
+        _settings.IncludeAudio = IncludeAudioBox.IsChecked == true;
+        _settings.Fps = MainWindow.Selected(FpsBox, "auto");
+        _settings.MaxHeight = MainWindow.Selected(HeightBox, 0);
+        _settings.Speed = MainWindow.Selected(SpeedBox, 1.0);
+        _settings.Save();
+        MarkStale();
+        UpdateRangeText();
     }
 
     private void MarkStale()
@@ -237,6 +245,7 @@ public partial class EditorWindow : Window
         ConvertLabel.Text = "Anuluj";
         ConvertIcon.Text = "";
         DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = false;
+        CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = false;
         SaveButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
         Progress.Value = 0;
@@ -300,6 +309,7 @@ public partial class EditorWindow : Window
             ConvertLabel.Text = "Konwertuj i kopiuj do schowka";
             ConvertIcon.Text = "";
             DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = true;
+            CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = true;
             Progress.Visibility = Visibility.Collapsed;
         }
     }
@@ -409,18 +419,30 @@ public partial class EditorWindow : Window
 
     // ---------- pomocnicze ----------
 
+    /// <summary>Wypełnia opcje konwersji z ustawień (też po powrocie do okna – mogły się zmienić gdzie indziej).</summary>
     private void UpdateSettingsText()
     {
-        if (!IsInitialized) return;
-        var res = _settings.MaxHeight switch { 0 => "Oryginalna rozdzielczość", -1 => "Rozdzielczość auto", var h => $"Maks. {h}p" };
-        var fps = _settings.Fps == "auto" ? "FPS auto" : $"{_settings.Fps} FPS";
-        var codec = _settings.Codec switch { VideoCodec.H264 => "H.264", VideoCodec.HEVC => "HEVC", _ => "AV1" };
-        var audio = _settings.IncludeAudio ? "z dźwiękiem" : "bez dźwięku";
-        var target = _settings.Target == TargetPlatform.NoLimit ? "  ·  bez limitu rozmiaru" : "";
-        SettingsText.Text = $"{codec}  ·  {res}  ·  {fps}  ·  {FFmpeg.Inv(_settings.Speed)}×  ·  {audio}{target}";
+        if (!IsInitialized || _cts != null) return;
+        var s = _settings;
+        bool was = _loadingUi;
+        _loadingUi = true;
+        MainWindow.Fill(CodecBox, new[]
+        {
+            ("AV1 – najmniejszy plik", VideoCodec.AV1),
+            ("HEVC – mniejszy, słabsza zgodność", VideoCodec.HEVC),
+            ("H.264 – najlepsza zgodność", VideoCodec.H264),
+        }, s.Codec);
+        IncludeAudioBox.IsChecked = s.IncludeAudio;
+        MainWindow.Fill(FpsBox, new[] { ("Auto", "auto"), ("60", "60"), ("30", "30"), ("15", "15"), ("10", "10"), ("7.5", "7.5"), ("5", "5") }, s.Fps);
+        MainWindow.Fill(HeightBox, new[]
+        {
+            ("Oryginalna", 0), ("Auto", -1), ("1080p", 1080), ("900p", 900), ("720p", 720), ("540p", 540), ("480p", 480),
+        }, s.MaxHeight);
+        MainWindow.Fill(SpeedBox, new[] { 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }
+            .Select(v => (v.ToString("0.##", CultureInfo.CurrentCulture) + "×", v)), s.Speed);
+        _loadingUi = was;
         UpdateRangeText();
     }
-
     private void UpdateRangeText()
     {
         var len = Math.Max(0, Timeline.End - Timeline.Start);

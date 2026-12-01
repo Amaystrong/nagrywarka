@@ -155,6 +155,13 @@ public partial class App : Application
             await Task.Delay(3500);
             Save(_main, "okno-glowne.png");
             Save(ed, "edytor.png");
+            Save(ed, "edytor-opcje.png");
+            ed.Width = 1920; ed.Height = 1040; // jak zmaksymalizowane (poza ekranem, żeby nic nie mignęło)
+            await Task.Delay(800);
+            Save(ed, "edytor-opcje-duze.png");
+            ed.Width = 720; ed.Height = 760;   // wąskie okno – opcje się zawijają
+            await Task.Delay(800);
+            Save(ed, "edytor-opcje-waskie.png");
             Save(dlg, "okienko.png");
         }
         catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "blad.txt"), ex.ToString()); }

@@ -49,9 +49,9 @@
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                                <RowDefinition/><RowDefinition/><RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
-                            <TextBlock Grid.ColumnSpan="2" Text="KONWERSJA" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock Grid.ColumnSpan="2" Text="CEL KONWERSJI" Style="{StaticResource SectionHeader}"/>
                             <TextBlock Grid.Row="1" Text="Cel" Style="{StaticResource Label}"/>
                             <ComboBox Grid.Row="1" Grid.Column="1" x:Name="TargetBox" SelectionChanged="Setting_Changed"/>
                             <TextBlock Grid.Row="2" Text="Własny limit" Style="{StaticResource Label}"/>
@@ -61,16 +61,9 @@
                                          LostFocus="CustomLimit_Changed" KeyDown="CustomLimit_KeyDown"
                                          ToolTip="Limit dla celu „Własny limit”. 1 MB = 1 000 000 bajtów; program celuje w 97–99% tej wartości."/>
                             </DockPanel>
-                            <TextBlock Grid.Row="3" Text="Kodek" Style="{StaticResource Label}"/>
-                            <ComboBox Grid.Row="3" Grid.Column="1" x:Name="CodecBox" SelectionChanged="Setting_Changed"/>
-                            <TextBlock Grid.Row="4" Text="Dźwięk w pliku" Style="{StaticResource Label}"/>
-                            <CheckBox Grid.Row="4" Grid.Column="1" x:Name="IncludeAudioBox" Content="Tak (Opus, 48 kb/s)" Click="Setting_Changed"/>
-                            <TextBlock Grid.Row="5" Text="FPS" Style="{StaticResource Label}"/>
-                            <ComboBox Grid.Row="5" Grid.Column="1" x:Name="FpsBox" SelectionChanged="Setting_Changed"/>
-                            <TextBlock Grid.Row="6" Text="Rozdzielczość" Style="{StaticResource Label}"/>
-                            <ComboBox Grid.Row="6" Grid.Column="1" x:Name="HeightBox" SelectionChanged="Setting_Changed"/>
-                            <TextBlock Grid.Row="7" Text="Prędkość filmu" Style="{StaticResource Label}"/>
-                            <ComboBox Grid.Row="7" Grid.Column="1" x:Name="SpeedBox" SelectionChanged="Setting_Changed"/>
+                            <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource DimTextBrush}"
+                                       Text="Kodek, FPS, rozdzielczość i prędkość ustawisz w oknie po nagraniu."/>
                         </Grid>
                     </Border>
 

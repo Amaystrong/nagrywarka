@@ -108,12 +108,40 @@
                 </UniformGrid>
 
                 <!-- Podsumowanie ustawień -->
-                <DockPanel Grid.Row="6" Margin="2,12,0,0">
-                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="32" Height="32" Content="&#xE9E9;"
-                            Click="OpenSettings_Click" ToolTip="Ustawienia konwersji (kodek, FPS, rozdzielczość, prędkość)"/>
-                    <TextBlock x:Name="SettingsText" Foreground="{StaticResource SubtextBrush}" FontSize="13" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
+                <!-- Opcje konwersji (zawijają się w wąskim oknie) -->
+                <WrapPanel Grid.Row="6" Margin="0,8,0,0" Orientation="Horizontal">
+                    <WrapPanel.Resources>
+                        <Style x:Key="OptLabel" TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource DimTextBrush}"/>
+                            <Setter Property="FontSize" Value="11"/>
+                            <Setter Property="Margin" Value="2,0,0,2"/>
+                        </Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Margin" Value="0,4,10,0"/>
+                        </Style>
+                    </WrapPanel.Resources>
+                    <StackPanel>
+                        <TextBlock Text="Kodek" Style="{StaticResource OptLabel}"/>
+                        <ComboBox x:Name="CodecBox" Width="236" SelectionChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Dźwięk" Style="{StaticResource OptLabel}"/>
+                        <CheckBox x:Name="IncludeAudioBox" Height="32" Margin="2,3,4,3" Click="Option_Changed"
+                                  ToolTip="Dźwięk w pliku (Opus 48 kb/s)"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="FPS" Style="{StaticResource OptLabel}"/>
+                        <ComboBox x:Name="FpsBox" Width="96" SelectionChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Rozdzielczość" Style="{StaticResource OptLabel}"/>
+                        <ComboBox x:Name="HeightBox" Width="130" SelectionChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Prędkość" Style="{StaticResource OptLabel}"/>
+                        <ComboBox x:Name="SpeedBox" Width="88" SelectionChanged="Option_Changed"/>
+                    </StackPanel>
+                </WrapPanel>
 
                 <!-- Konwersja -->
                 <Grid Grid.Row="7" Margin="0,12,0,0">

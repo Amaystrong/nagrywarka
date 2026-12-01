@@ -54,7 +54,7 @@ poniżej sprawdzonych 20,90 MB. Gdyby limity się zmieniły: `AppSettings.Window
 ## Konwersja (port `Discord_video_converter_v54.bat`)
 
 Domyślnie bez pytań: **AV1, z dźwiękiem (Opus 48 kb/s), oryginalna rozdzielczość, 30 FPS, prędkość 1x**.
-Wszystko zmienisz w oknie głównym (kodek, FPS z opcją Auto, rozdzielczość, prędkość, cel, własny limit).
+Kodek, dźwięk, FPS (z opcją Auto), rozdzielczość i prędkość zmieniasz w edytorze, pod kartami celu; cel i własny limit także w oknie głównym.
 
 Enkoder – pierwszy, który działa (sprawdzane próbnym kodowaniem; gdy któryś padnie w trakcie, program przechodzi na następny):
 1. **NVIDIA NVENC** (`av1_nvenc` / `hevc_nvenc` / `h264_nvenc`) – preset p5, `-rc vbr -cq` + `-multipass 2`, jak w .bat,
