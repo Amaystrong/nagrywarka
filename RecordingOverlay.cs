@@ -53,7 +53,7 @@ public sealed class RegionBorderWindow : Window
 }
 
 /// <summary>
-/// Pasek nagrywania: [Start] [X] → odliczanie 3-2-1 → [● 00:12] [■ Stop] [Usuń].
+/// Pasek nagrywania: [Start] [X] → odliczanie 2-1 → [● 00:12] [■ Stop] [Usuń].
 /// Zawsze u góry na środku monitora; nie trafia do nagrania (SetWindowDisplayAffinity).
 /// </summary>
 public sealed class RecordingToolbar : Window
@@ -84,7 +84,6 @@ public sealed class RecordingToolbar : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = -10000; Top = -10000;
-        FocusGuard.NoActivate(this); // klikanie Stop / kosza nie zabiera fokusu grze
 
         _dot = new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x4B, 0x55)), Margin = new Thickness(6, 0, 8, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
         _status = new TextBlock { Foreground = Brushes.White, FontSize = 15, FontFamily = new FontFamily("Segoe UI Semibold"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 12, 0), MinWidth = 60, Text = $"{region.Width}×{region.Height}" };
@@ -185,30 +184,32 @@ public sealed class RecordingToolbar : Window
         var m = _region.Monitor;
         int x = m.WorkLeft + (m.WorkRight - m.WorkLeft - w) / 2;
         int y = m.WorkTop + (int)Math.Round(16 * dpi.DpiScaleY);
-        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
     }
 
     /// <summary>Czeka na kliknięcie Start (true) albo anulowanie (false).</summary>
     public Task<bool> WaitForStartAsync()
     {
         _startTcs = new TaskCompletionSource<bool>();
+        Activate();
         return _startTcs.Task;
     }
 
-    /// <summary>Anulowanie odliczania (Esc przez KeyGrabber – pasek nie ma fokusu).</summary>
-    public void CancelCountdown() => _countdownCancelled = true;
-
-    /// <summary>Odliczanie 3-2-1; false = anulowano przyciskiem ✕ / Esc.</summary>
+    /// <summary>Odliczanie 2-1; false = anulowano przyciskiem ✕ / Esc.</summary>
     public async Task<bool> CountdownAsync(int seconds)
     {
         _startBtn.Visibility = Visibility.Collapsed;
         _counting = true;
         _countdownCancelled = false;
+        // duża cyfra na środku zaznaczenia (jak w Narzędziu Wycinanie); niewidoczna na nagraniu, przezroczysta dla myszy
+        var big = new CountdownWindow(_region);
+        big.Show();
         try
         {
             for (int i = seconds; i > 0; i--)
             {
                 _status.Text = $"Start za {i}…";
+                big.ShowNumber(i);
                 for (int k = 0; k < 10; k++)
                 {
                     await Task.Delay(100);
@@ -216,7 +217,11 @@ public sealed class RecordingToolbar : Window
                 }
             }
         }
-        finally { _counting = false; }
+        finally
+        {
+            _counting = false;
+            big.Close(); // znika przed startem nagrania
+        }
         _status.Text = "Uruchamianie…";
         return true;
     }
@@ -254,5 +259,80 @@ public sealed class RecordingToolbar : Window
     {
         _timer.Stop();
         base.OnClosed(e);
+    }
+}
+
+/// <summary>
+/// Duża cyfra odliczania na środku zaznaczonego obszaru (przy bardzo małym obszarze – na środku monitora).
+/// Przezroczysta dla myszy, nie zabiera fokusu i nie trafia do nagrania.
+/// </summary>
+public sealed class CountdownWindow : Window
+{
+    private readonly CaptureRegion _region;
+    private readonly TextBlock _digit;
+    private readonly Border _box;
+    private readonly ScaleTransform _scale = new(1, 1);
+
+    public CountdownWindow(CaptureRegion region)
+    {
+        _region = region;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = -10000; Top = -10000; Width = 160; Height = 160;
+        _digit = new TextBlock
+        {
+            Foreground = Brushes.White, FontSize = 88, FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, -6, 0, 0),
+        };
+        _box = new Border
+        {
+            Width = 140, Height = 140, CornerRadius = new CornerRadius(28),
+            Background = new SolidColorBrush(Color.FromArgb(170, 0x16, 0x17, 0x1C)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = _scale,
+            Child = _digit,
+        };
+        Content = _box;
+        SourceInitialized += (_, _) =>
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            Native.AddExStyle(h, Native.WS_EX_TRANSPARENT | Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            Native.ExcludeFromCapture(h);
+            Place();
+        };
+    }
+
+    private void Place()
+    {
+        var h = new WindowInteropHelper(this).Handle;
+        if (h == IntPtr.Zero) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        int w = (int)Math.Round(160 * dpi.DpiScaleX), hh = (int)Math.Round(160 * dpi.DpiScaleY);
+        // za mały obszar – środek monitora
+        bool small = _region.Width < w + 40 || _region.Height < hh + 40;
+        var m = _region.Monitor;
+        int cx = small ? m.Left + m.Width / 2 : _region.X + _region.Width / 2;
+        int cy = small ? m.Top + m.Height / 2 : _region.Y + _region.Height / 2;
+        Native.SetWindowPos(h, Native.HWND_TOPMOST, cx - w / 2, cy - hh / 2, w, hh, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+    }
+
+    /// <summary>Nowa cyfra: lekkie „wskoczenie” (skala 1,25 → 1) i pojawienie się.</summary>
+    public void ShowNumber(int n)
+    {
+        _digit.Text = n.ToString();
+        var d = TimeSpan.FromMilliseconds(260);
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        _scale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(1.25, 1, d) { EasingFunction = ease });
+        _scale.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(1.25, 1, d) { EasingFunction = ease });
+        _box.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.3, 1, d));
     }
 }

@@ -172,8 +172,9 @@ public sealed class RecordingEffects : IDisposable
     /// <summary>Tekst do pokazania albo null (prywatność: bez modyfikatora pokazujemy tylko klawisze specjalne).</summary>
     private string? Describe(int vk)
     {
-        // nasze skróty (Ctrl+Shift+R / F / L – stop) nie pokazują się na końcu nagrania
-        if (_ctrl && _shift && !_alt && vk is 0x52 or 0x46 or 0x4C) return null;
+        // nasz skrót nagrywania (stop) nie pokazuje się na końcu nagrania
+        uint mods = (uint)((_alt ? 1 : 0) | (_ctrl ? 2 : 0) | (_shift ? 4 : 0) | (_win ? 8 : 0));
+        if (vk == _settings.HotkeyKey && mods == _settings.HotkeyModifiers) return null;
         bool withModifier = _ctrl || _alt || _win;
         string? special = vk switch
         {
@@ -410,14 +411,24 @@ public sealed class RecordingEffects : IDisposable
             int w = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
             int hh = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
             int x = _region.X + (_region.Width - w) / 2;
-            int margin = (int)Math.Round(24 * dpi.DpiScaleY);
-            int y = _position switch
+            double s = dpi.DpiScaleY;
+            var m = _region.Monitor;
+            int y;
+            switch (_position)
             {
-                "Gora" => _region.Y + margin,
-                "Srodek" => _region.Y + (_region.Height - hh) / 2,
-                // ~18% wysokości obszaru nad dolną krawędzią, ale co najmniej 120 px (przy 100%) – nad paskiem zadań / paskiem gry
-                _ => _region.Bottom - hh - Math.Max((int)(_region.Height * 0.18), (int)Math.Round(120 * dpi.DpiScaleY)),
-            };
+                case "Gora": // ~8% wysokości od góry, min. 60 px
+                    y = _region.Y + Math.Max((int)(_region.Height * 0.08), (int)Math.Round(60 * s));
+                    break;
+                case "Srodek":
+                    y = _region.Y + (_region.Height - hh) / 2;
+                    break;
+                default:
+                    if (_region.Bottom > m.WorkBottom && m.WorkBottom > _region.Y)
+                        y = m.WorkBottom - hh - (int)Math.Round(16 * s); // obszar zachodzi na pasek zadań – tuż nad paskiem
+                    else
+                        y = _region.Bottom - hh - Math.Max((int)(_region.Height * 0.06), (int)Math.Round(70 * s)); // ~6%, min. 70 px
+                    break;
+            }
             y = Math.Clamp(y, _region.Y + 4, Math.Max(_region.Y + 4, _region.Bottom - hh - 4));
             Native.SetWindowPos(h, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }

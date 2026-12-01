@@ -6,6 +6,15 @@ namespace Nagrywarka;
 public sealed class TrayIcon : IDisposable
 {
     private readonly Forms.NotifyIcon _icon;
+    private readonly Forms.ToolStripMenuItem _recordItem;
+
+    /// <summary>Aktualny skrót nagrywania w menu i podpowiedzi ikony.</summary>
+    public void SetHotkey(string label)
+    {
+        _recordItem.Text = $"Nowe nagranie ({label})";
+        var tip = $"Nagrywarka – {label}";
+        _icon.Text = tip.Length > 63 ? tip[..63] : tip;
+    }
 
     public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit)
     {
@@ -27,7 +36,7 @@ public sealed class TrayIcon : IDisposable
             ForeColor = System.Drawing.Color.FromArgb(0xE8, 0xE9, 0xED),
             ShowImageMargin = false,
         };
-        menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
+        _recordItem = (Forms.ToolStripMenuItem)menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
         menu.Items.Add("Otwórz Nagrywarkę", null, (_, _) => onOpen());
         menu.Items.Add("Sprawdź aktualizacje", null, (_, _) => onCheckUpdates());
         menu.Items.Add(new Forms.ToolStripSeparator());

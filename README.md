@@ -17,24 +17,19 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    .NET i FFmpeg są w środku.
    - Windows może pokazać „System Windows ochronił ten komputer” (program nie ma płatnego podpisu cyfrowego):
      kliknij **Więcej informacji → Uruchom mimo to**.
-3. Program startuje w tle (ikona obok zegara). **Ctrl+Shift+R** = nowe nagranie.
+3. Program startuje w tle (ikona obok zegara). **Ctrl+Shift+R** = nowe nagranie (skrót zmienisz w oknie głównym).
 4. Aktualizacje przychodzą same: program co jakiś czas sprawdza GitHuba i pyta „Jest nowa wersja – zaktualizować?”.
    Ręcznie: przycisk **Sprawdź aktualizacje** w oknie albo w menu ikony.
 5. Odinstalowanie: Ustawienia Windows → Aplikacje → Nagrywarka.
 
 ## Jak używać
 
-1. **Nowe nagranie** albo **Ctrl+Shift+R** (zaznacz obszar), **Ctrl+Shift+F** (od razu cały ekran – np. w grze),
-   **Ctrl+Shift+L** (ostatni obszar); ten sam skrót zatrzymuje nagranie. Nakładki nie zabierają fokusu, więc gra nie dostaje
-   „Esc” i nie otwiera menu pauzy (najlepiej działa tryb okienkowy / pełny ekran bez ramki – w trybie „exclusive fullscreen”
-   gra może się zminimalizować, a efekty mogą nie trafić na nagranie). Skrót – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
+1. **Nowe nagranie** albo **Ctrl+Shift+R** – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
    w tle jako ikona obok zegara i domyślnie uruchamia się razem z Windows (do wyłączenia w ustawieniach).
    X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
-2. Przeciągnij prostokąt (kliknięcie bez przeciągania = zaznacza cały monitor, Esc = anuluj). Jeśli gra trzyma mysz
-   (ukryty / zablokowany kursor), nakładka na czas zaznaczania przejmuje mysz – gra może wtedy na chwilę „zobaczyć” utratę
-   fokusu (Minecraft pauzuje, chyba że F3+P). Bez tego: Ctrl+Shift+F nagrywa od razu cały ekran, bez zaznaczania. Zaznaczenie można poprawiać
+2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj). Zaznaczenie można poprawiać
    jak w Narzędziu Wycinanie: 8 uchwytów na rogach i bokach, przeciąganie w środku przesuwa, kliknięcie obok = nowe zaznaczenie.
-3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 3-2-1 (✕ anuluje) → nagrywa.
+3. **● Nagraj** na pasku u góry ekranu (albo Enter / dwuklik w środku) → odliczanie 2-1 – duża cyfra na środku obszaru, niewidoczna na nagraniu (✕ anuluje) → nagrywa.
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
    Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M) oraz efektów do poradników:
    podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor, rozmiar i widoczność w oknie głównym).

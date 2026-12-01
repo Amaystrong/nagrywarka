@@ -28,6 +28,36 @@ public sealed class AppSettings
     /// <summary>Pozycja napisu klawiszy w nagrywanym obszarze: "Dol" (wyżej nad krawędzią), "Srodek", "Gora".</summary>
     public string KeyPosition { get; set; } = "Dol";
 
+    // Skrót nagrywania (start / stop) – domyślnie Ctrl+Shift+R. Modyfikatory jak w RegisterHotKey: Alt=1, Ctrl=2, Shift=4, Win=8.
+    public uint HotkeyModifiers { get; set; } = 2 | 4;
+    public uint HotkeyKey { get; set; } = 0x52;
+
+    public string HotkeyLabel => HotkeyName(HotkeyModifiers, HotkeyKey);
+
+    /// <summary>Np. „Ctrl+Shift+R”.</summary>
+    public static string HotkeyName(uint mods, uint vk)
+    {
+        var parts = new List<string>();
+        if ((mods & 2) != 0) parts.Add("Ctrl");
+        if ((mods & 1) != 0) parts.Add("Alt");
+        if ((mods & 4) != 0) parts.Add("Shift");
+        if ((mods & 8) != 0) parts.Add("Win");
+        var key = System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)vk);
+        string name = key switch
+        {
+            >= System.Windows.Input.Key.D0 and <= System.Windows.Input.Key.D9 => ((char)('0' + (key - System.Windows.Input.Key.D0))).ToString(),
+            >= System.Windows.Input.Key.NumPad0 and <= System.Windows.Input.Key.NumPad9 => "Num " + (key - System.Windows.Input.Key.NumPad0),
+            System.Windows.Input.Key.Return => "Enter",
+            System.Windows.Input.Key.Space => "Spacja",
+            System.Windows.Input.Key.Next => "PgDn",
+            System.Windows.Input.Key.Prior => "PgUp",
+            System.Windows.Input.Key.Snapshot => "PrtSc",
+            _ => key.ToString(),
+        };
+        parts.Add(name);
+        return string.Join("+", parts);
+    }
+
     /// <summary>Kopia na jedno nagranie – zmiany na pasku „Nagraj” nie zmieniają domyślnych ustawień.</summary>
     public AppSettings CopyForRecording() => (AppSettings)MemberwiseClone();
     public int RecordFps { get; set; } = 30;

@@ -25,8 +25,21 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="HotkeyText" Margin="0,8,0,0" Foreground="{StaticResource SubtextBrush}" HorizontalAlignment="Center" FontSize="12"
-                               TextAlignment="Center" TextWrapping="Wrap"
-                               Text="Ctrl+Shift+R – zaznacz obszar i nagraj  ·  Ctrl+Shift+F – od razu cały ekran (gry)  ·  Ctrl+Shift+L – ostatni obszar. Ten sam skrót = stop. Działa też przy zamkniętym oknie."/>
+                               TextWrapping="Wrap" TextAlignment="Center"/>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="SKRÓT NAGRYWANIA (START / STOP)" Style="{StaticResource SectionHeader}"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Domyślny" Margin="8,0,0,0" Padding="12,5" Click="HotkeyDefault_Click"
+                                        ToolTip="Przywróć Ctrl+Shift+R"/>
+                                <TextBox x:Name="HotkeyBox" IsReadOnly="True" Cursor="Hand" VerticalContentAlignment="Center" Height="32"
+                                         IsReadOnlyCaretVisible="False" GotKeyboardFocus="HotkeyBox_GotFocus" LostKeyboardFocus="HotkeyBox_LostFocus"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"
+                                         ToolTip="Kliknij i naciśnij nową kombinację (z Ctrl / Alt / Win albo F1–F24). Esc = anuluj."/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>

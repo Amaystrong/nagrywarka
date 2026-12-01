@@ -8,10 +8,7 @@ namespace Nagrywarka;
 
 public partial class MainWindow : Window
 {
-    private const int HotkeySelect = 0x5251, HotkeyFull = 0x5252, HotkeyLast = 0x5253;
-    public enum RecordMode { Select, FullScreen, LastRegion }
-    private IntPtr _gameWindow;          // okno (np. gra), które było aktywne przy skrócie – oddajemy mu fokus
-    private CaptureRegion? _lastRegion;  // dla Ctrl+Shift+L
+    private const int HotkeyId = 0x5251;
     private readonly AppSettings _settings = AppSettings.Load();
     private bool _loadingUi;
     private bool _busy;
@@ -35,43 +32,116 @@ public partial class MainWindow : Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
-        var busy = new List<string>();
-        uint mods = Native.MOD_CONTROL | Native.MOD_SHIFT | Native.MOD_NOREPEAT;
-        if (!Native.RegisterHotKey(hwnd, HotkeySelect, mods, 0x52 /* R */)) busy.Add("Ctrl+Shift+R");
-        if (!Native.RegisterHotKey(hwnd, HotkeyFull, mods, 0x46 /* F */)) busy.Add("Ctrl+Shift+F");
-        if (!Native.RegisterHotKey(hwnd, HotkeyLast, mods, 0x4C /* L */)) busy.Add("Ctrl+Shift+L");
-        if (busy.Count > 0)
-            HotkeyText.Text += $"\n⚠ Zajęte przez inny program: {string.Join(", ", busy)}";
+        if (!Native.RegisterHotKey(hwnd, HotkeyId, _settings.HotkeyModifiers | Native.MOD_NOREPEAT, _settings.HotkeyKey))
+            _hotkeyBusy = true;
+        UpdateHotkeyTexts();
+    }
+
+    private bool _hotkeyBusy;
+
+    /// <summary>Zmienia skrót od razu (bez restartu). Gdy nowy jest zajęty – wraca do poprzedniego i zwraca false.</summary>
+    private bool TryChangeHotkey(uint mods, uint vk)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Native.UnregisterHotKey(hwnd, HotkeyId);
+        if (Native.RegisterHotKey(hwnd, HotkeyId, mods | Native.MOD_NOREPEAT, vk))
+        {
+            _settings.HotkeyModifiers = mods;
+            _settings.HotkeyKey = vk;
+            _settings.Save();
+            _hotkeyBusy = false;
+            UpdateHotkeyTexts();
+            return true;
+        }
+        _hotkeyBusy = !Native.RegisterHotKey(hwnd, HotkeyId, _settings.HotkeyModifiers | Native.MOD_NOREPEAT, _settings.HotkeyKey);
+        UpdateHotkeyTexts();
+        return false;
+    }
+
+    /// <summary>Wszystkie opisy skrótu (okno, ikona w zasobniku) pokazują aktualny skrót.</summary>
+    private void UpdateHotkeyTexts()
+    {
+        var k = _settings.HotkeyLabel;
+        HotkeyText.Text = _hotkeyBusy
+            ? $"Skrót {k} jest zajęty przez inny program – zmień go niżej albo używaj przycisku."
+            : $"{k} – start / stop, działa też przy zamkniętym oknie";
+        if (!_capturingHotkey) HotkeyBox.Text = k;
+        (Application.Current as App)?.UpdateTrayHotkey(k);
+    }
+
+    // ---------- zmiana skrótu ----------
+
+    private bool _capturingHotkey;
+
+    private void HotkeyBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        _capturingHotkey = true;
+        HotkeyBox.Text = "Naciśnij nowy skrót…  (Esc = anuluj)";
+    }
+
+    private void HotkeyBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _capturingHotkey = false;
+        HotkeyBox.Text = _settings.HotkeyLabel;
+    }
+
+    private void HotkeyBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        e.Handled = true;
+        var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+        if (key == System.Windows.Input.Key.Escape) { Keyboard_ClearFocus(); return; } // anuluj
+        if (key is System.Windows.Input.Key.LeftCtrl or System.Windows.Input.Key.RightCtrl or System.Windows.Input.Key.LeftShift
+            or System.Windows.Input.Key.RightShift or System.Windows.Input.Key.LeftAlt or System.Windows.Input.Key.RightAlt
+            or System.Windows.Input.Key.LWin or System.Windows.Input.Key.RWin) return; // czekamy na właściwy klawisz
+
+        var m = System.Windows.Input.Keyboard.Modifiers;
+        uint mods = 0;
+        if (m.HasFlag(System.Windows.Input.ModifierKeys.Alt)) mods |= 1;
+        if (m.HasFlag(System.Windows.Input.ModifierKeys.Control)) mods |= 2;
+        if (m.HasFlag(System.Windows.Input.ModifierKeys.Shift)) mods |= 4;
+        if (m.HasFlag(System.Windows.Input.ModifierKeys.Windows)) mods |= 8;
+        bool fkey = key >= System.Windows.Input.Key.F1 && key <= System.Windows.Input.Key.F24;
+        if ((mods & (1 | 2 | 8)) == 0 && !fkey)
+        {
+            HotkeyBox.Text = "Dodaj Ctrl, Alt lub Win (albo użyj F1–F24)…";
+            return;
+        }
+        uint vk = (uint)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
+        var name = AppSettings.HotkeyName(mods, vk);
+        bool ok = TryChangeHotkey(mods, vk);
+        Keyboard_ClearFocus();
+        if (!ok)
+            _ = DarkDialog.ShowAsync(this, $"Skrót {name} jest zajęty przez inny program albo system.\nZostaje {_settings.HotkeyLabel}.",
+                "Nagrywarka – skrót", DialogKind.Warning);
+    }
+
+    private void Keyboard_ClearFocus()
+    {
+        System.Windows.Input.FocusManager.SetFocusedElement(this, this);
+        System.Windows.Input.Keyboard.Focus(this);
+    }
+
+    private void HotkeyDefault_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryChangeHotkey(2 | 4, 0x52))
+            _ = DarkDialog.ShowAsync(this, "Domyślny skrót Ctrl+Shift+R jest zajęty przez inny program.", "Nagrywarka – skrót", DialogKind.Warning);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == Native.WM_HOTKEY)
+        if (msg == Native.WM_HOTKEY && wParam.ToInt32() == HotkeyId)
         {
-            var mode = wParam.ToInt32() switch
-            {
-                HotkeyFull => RecordMode.FullScreen,
-                HotkeyLast => RecordMode.LastRegion,
-                HotkeySelect => RecordMode.Select,
-                _ => (RecordMode?)null,
-            };
-            if (mode is { } m) { handled = true; OnHotkey(m); }
+            handled = true;
+            OnHotkey();
         }
         return IntPtr.Zero;
     }
 
-    private void OnHotkey(RecordMode mode = RecordMode.Select)
+    private void OnHotkey()
     {
-        if (_stopTcs != null) { _stopTcs.TrySetResult(true); return; } // nagrywa -> stop (dowolny z trzech skrótów)
-        if (_busy) return;
-        _gameWindow = FocusGuard.ForeignForeground(); // zapamiętaj grę / program, żeby nie stracił fokusu
-        _ = NewRecordingAsync(mode);
+        if (_stopTcs != null) _stopTcs.TrySetResult(true);  // nagrywa -> stop
+        else if (!_busy) _ = NewRecordingAsync();           // nic się nie dzieje -> nowe nagranie
     }
-
-    /// <summary>Do testów: skrót bez naciskania klawiszy.</summary>
-    internal void TestHotkey(RecordMode mode) => OnHotkey(mode);
-    internal void TestStop(bool keep) => _stopTcs?.TrySetResult(keep);
-    internal bool TestIsRecording => _stopTcs != null;
 
     // ---------- praca w tle (zasobnik) ----------
 
@@ -181,7 +251,7 @@ public partial class MainWindow : Window
                 _settings.TrayHintShown = true;
                 _settings.Save();
                 (Application.Current as App)?.ShowTrayHint(
-                    "Ctrl+Shift+R dalej nagrywa. Całkiem zamkniesz program z menu ikony obok zegara.");
+                    $"{_settings.HotkeyLabel} dalej nagrywa. Całkiem zamkniesz program z menu ikony obok zegara.");
             }
         }
         base.OnClosing(e);
@@ -189,8 +259,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        foreach (var id in new[] { HotkeySelect, HotkeyFull, HotkeyLast }) Native.UnregisterHotKey(hwnd, id);
+        Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, HotkeyId);
         base.OnClosed(e);
     }
 
@@ -199,13 +268,9 @@ public partial class MainWindow : Window
 
     // ---------- nagrywanie ----------
 
-    private void RecordButton_Click(object sender, RoutedEventArgs e)
-    {
-        _gameWindow = IntPtr.Zero;
-        _ = NewRecordingAsync(RecordMode.Select);
-    }
+    private void RecordButton_Click(object sender, RoutedEventArgs e) => _ = NewRecordingAsync();
 
-    private async Task NewRecordingAsync(RecordMode mode = RecordMode.Select)
+    private async Task NewRecordingAsync()
     {
         if (_busy) return;
         if (!FFmpeg.Available)
@@ -238,15 +303,7 @@ public partial class MainWindow : Window
 
             // ustawienia z okna głównego to domyślne – przełączniki na pasku „Nagraj” zmieniają tylko kopię dla tego nagrania
             var rec = _settings.CopyForRecording();
-            CaptureRegion? region = mode switch
-            {
-                // Ctrl+Shift+F: od razu cały monitor, na którym jest gra / aktywne okno – bez nakładki zaznaczania
-                RecordMode.FullScreen => FullMonitor(FocusGuard.MonitorOf(_gameWindow)),
-                // Ctrl+Shift+L: ostatni obszar (jeśli monitor nadal istnieje)
-                RecordMode.LastRegion when _lastRegion is { } last && MonitorInfo.GetAll().Any(m => m.Handle == last.Monitor.Handle) => last,
-                _ => await RegionSelector.SelectAsync(rec),
-            };
-            FocusGuard.Restore(_gameWindow);
+            var region = await RegionSelector.SelectAsync(rec);
             if (region == null) { Restore(previousState, wasVisible); return; }
 
             border = new RegionBorderWindow(region);
@@ -254,13 +311,9 @@ public partial class MainWindow : Window
             _toolbar = new RecordingToolbar(region);
             _toolbar.Show();
 
-            // obszar zatwierdzony już w zaznaczaniu („● Nagraj”) – od razu odliczanie (✕ / Esc anuluje).
-            // Pasek nie bierze fokusu, więc Esc łapie tymczasowy hak (gra go nie dostaje).
-            bool counted;
-            using (new KeyGrabber(new Dictionary<int, Action> { [0x1B] = () => _toolbar?.CancelCountdown() }))
-                counted = await _toolbar.CountdownAsync(3);
-            FocusGuard.Restore(_gameWindow);
-            if (!counted) { Restore(previousState, wasVisible); return; }
+            // obszar zatwierdzony już w zaznaczaniu („● Nagraj”) – od razu odliczanie (✕ / Esc anuluje)
+            _toolbar.Activate();
+            if (!await _toolbar.CountdownAsync(2)) { Restore(previousState, wasVisible); return; }
 
             session = TempFiles.NewSession();
             recorder = new ScreenRecorder(region, rec, session);
@@ -277,8 +330,6 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _lastRegion = region;
-            FocusGuard.Restore(_gameWindow);
             _stopTcs = new TaskCompletionSource<bool>();
             _toolbar.StopRequested += k => _stopTcs?.TrySetResult(k);
             _toolbar.ShowRecording(() => recorder.Elapsed);
@@ -292,7 +343,6 @@ public partial class MainWindow : Window
 
             var keep = await _stopTcs.Task;
             _stopTcs = null;
-            FocusGuard.Restore(_gameWindow);
             effects?.Dispose();
             effects = null;
             _toolbar.ShowSaving();
@@ -333,8 +383,6 @@ public partial class MainWindow : Window
             RecordButton.IsEnabled = true;
         }
     }
-
-    private static CaptureRegion FullMonitor(MonitorInfo m) => new(m, m.Left, m.Top, m.Width & ~1, m.Height & ~1);
 
     private void CloseOverlays(ref RegionBorderWindow? border)
     {
@@ -386,7 +434,7 @@ public partial class MainWindow : Window
         OpacitySlider.Value = Math.Clamp(s.HighlightOpacity, 10, 60);
         OpacityText.Text = $"{s.HighlightOpacity}%";
         BuildSwatches();
-        Fill(KeyPositionBox, new[] { ("Dół (wyżej nad krawędzią)", "Dol"), ("Środek", "Srodek"), ("Góra", "Gora") }, s.KeyPosition);
+        Fill(KeyPositionBox, new[] { ("Dół", "Dol"), ("Środek", "Srodek"), ("Góra", "Gora") }, s.KeyPosition);
         Fill(RecordFpsBox, new[] { ("30 FPS", 30), ("60 FPS", 60) }, s.RecordFps);
 
         Fill(TargetBox, AppSettings.TargetOrder.Select(t => (s.TargetLabel(t), t)), s.Target);
