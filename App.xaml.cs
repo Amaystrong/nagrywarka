@@ -1,0 +1,117 @@
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
+
+namespace Nagrywarka;
+
+public partial class App : Application
+{
+    private const string MutexName = "Nagrywarka_JednaKopia_v1";
+    private const string ShowEventName = "Nagrywarka_PokazOkno_v1";
+
+    private Mutex? _mutex;
+    private bool _ownsMutex;
+    private EventWaitHandle? _showEvent;
+    private TrayIcon? _tray;
+    private MainWindow? _main;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        _mutex = new Mutex(true, MutexName, out _ownsMutex);
+        if (!_ownsMutex)
+        {
+            // Program już działa (np. w zasobniku) – pokaż jego okno i zakończ tę kopię.
+            try
+            {
+                using var ev = EventWaitHandle.OpenExisting(ShowEventName);
+                ev.Set();
+            }
+            catch { }
+            Shutdown();
+            return;
+        }
+
+        DispatcherUnhandledException += OnUnhandled;
+        FFmpeg.Locate();
+        TempFiles.Cleanup();
+        base.OnStartup(e);
+
+        _main = new MainWindow();
+        new WindowInteropHelper(_main).EnsureHandle(); // SourceInitialized -> skrót zarejestrowany także przy ukrytym oknie
+        ApplyInstallerChoices(_main);
+        Autostart.Apply(_main.Settings.StartWithWindows);
+
+        var settings = _main.Settings;
+        _tray = new TrayIcon(onOpen: _main.ShowFromTray, onRecord: _main.StartRecordingFromAnywhere,
+            onCheckUpdates: () => _ = Updater.CheckAsync(settings, manual: true), onExit: ExitApp);
+
+        // Aktualizacje: po 20 s od startu, potem co 12 h.
+        var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        updateTimer.Tick += (_, _) =>
+        {
+            updateTimer.Interval = TimeSpan.FromHours(12);
+            if (settings.CheckUpdates) _ = Updater.CheckAsync(settings, manual: false);
+        };
+        updateTimer.Start();
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        var waiter = new Thread(() =>
+        {
+            while (true)
+            {
+                try { _showEvent.WaitOne(); }
+                catch { return; }
+                Dispatcher.BeginInvoke(() => _main?.ShowFromTray());
+            }
+        }) { IsBackground = true, Name = "Nagrywarka-PokazOkno" };
+        waiter.Start();
+
+        if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
+            _main.Show();
+    }
+
+    /// <summary>
+    /// Instalator zapisuje w HKCU\Software\Nagrywarka wybór „Uruchamiaj z Windows” (AutostartFromInstaller = 0/1).
+    /// Przejmujemy go do ustawień i kasujemy, żeby późniejsze zmiany w programie miały pierwszeństwo.
+    /// </summary>
+    private static void ApplyInstallerChoices(MainWindow main)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Nagrywarka", writable: true);
+            if (key?.GetValue("AutostartFromInstaller") is int v)
+            {
+                main.ApplyAutostartChoice(v != 0);
+                key.DeleteValue("AutostartFromInstaller", false);
+            }
+        }
+        catch { }
+    }
+
+    public void ExitApp()
+    {
+        _tray?.Dispose();
+        _tray = null;
+        _main?.CloseForReal();
+        Shutdown();
+    }
+
+    public void ShowTrayHint(string text) => _tray?.ShowBalloon(text);
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _tray = null;
+        if (_ownsMutex)
+        {
+            try { _mutex?.ReleaseMutex(); } catch { }
+        }
+        base.OnExit(e);
+    }
+
+    private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        MessageBox.Show(e.Exception.ToString(), "Nagrywarka – nieoczekiwany błąd", MessageBoxButton.OK, MessageBoxImage.Error);
+        e.Handled = true;
+    }
+}

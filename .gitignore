@@ -1,0 +1,9 @@
+bin/
+obj/
+publish/
+publish-installer/
+dist/
+ffmpeg/*.exe
+pliki-testowe/
+*.user
+.vs/

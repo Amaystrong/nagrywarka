@@ -1,0 +1,26 @@
+NAGRYWARKA – informacje o licencjach
+
+Nagrywarka – nagrywanie ekranu i konwersja pod Discord / Messenger.
+Program jest darmowy. Instalując go, akceptujesz poniższe informacje o dołączonych składnikach.
+
+------------------------------------------------------------
+FFmpeg
+------------------------------------------------------------
+Program zawiera FFmpeg (ffmpeg.exe, ffprobe.exe) – https://ffmpeg.org
+Użyta kompilacja: BtbN FFmpeg-Builds, wariant "win64-gpl"
+  https://github.com/BtbN/FFmpeg-Builds
+
+FFmpeg w tej kompilacji jest objęty licencją GNU General Public License w wersji 3 (GPLv3)
+  https://www.gnu.org/licenses/gpl-3.0.html
+Kod źródłowy FFmpeg i skrypty kompilacji:
+  https://github.com/FFmpeg/FFmpeg
+  https://github.com/BtbN/FFmpeg-Builds
+
+FFmpeg jest uruchamiany jako osobny program; pliki ffmpeg.exe i ffprobe.exe są dołączone bez zmian.
+
+------------------------------------------------------------
+Inne składniki
+------------------------------------------------------------
+- .NET 8 (Microsoft) – licencja MIT
+- NAudio – licencja MIT
+- Vortice.Windows – licencja MIT

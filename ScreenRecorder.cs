@@ -1,0 +1,287 @@
+﻿using System.Diagnostics;
+using Vortice.DXGI;
+
+namespace Nagrywarka;
+
+/// <summary>
+/// Nagrywa zaznaczony obszar ekranu przez FFmpeg (Desktop Duplication / ddagrab, kodowanie na GPU)
+/// oraz dźwięk przez WASAPI. Po zatrzymaniu skleja wszystko w jeden plik MP4 do podglądu i konwersji.
+/// </summary>
+public sealed class ScreenRecorder : IDisposable
+{
+    private enum Strategy { DdaNvenc, DdaDownloadNvenc, DdaDownloadAmf, DdaDownloadQsv, DdaDownloadX264, GdiX264 }
+
+    private static Strategy? _lastWorking;
+
+    private readonly CaptureRegion _region;
+    private readonly AppSettings _settings;
+    private readonly string _sessionDir;
+    private readonly List<AudioRecorder> _audio = new();
+    private readonly List<string> _log = new();
+    private Process? _ffmpeg;
+    private readonly Stopwatch _clock = new();
+
+    public string SessionDir => _sessionDir;
+    public TimeSpan Elapsed => _clock.Elapsed;
+    public IReadOnlyList<string> Log => _log;
+    private string RawVideo => Path.Combine(_sessionDir, "obraz.mkv");
+
+    public ScreenRecorder(CaptureRegion region, AppSettings settings, string sessionDir)
+    {
+        _region = region;
+        _settings = settings;
+        _sessionDir = sessionDir;
+    }
+
+    public async Task StartAsync()
+    {
+        // 1) Dźwięk startuje pierwszy; nadmiar z początku jest potem obcinany (wyrównanie do końca nagrania).
+        if (_settings.RecordSystemAudio) TryStartAudio(() => AudioRecorder.SystemAudio(Path.Combine(_sessionDir, "system.wav")));
+        if (_settings.RecordMicrophone) TryStartAudio(() => AudioRecorder.Microphone(Path.Combine(_sessionDir, "mikrofon.wav")));
+
+        // 2) Obraz: próbujemy kolejnych metod, aż któraś zacznie dostarczać klatki.
+        var order = new List<Strategy>
+        {
+            Strategy.DdaNvenc, Strategy.DdaDownloadNvenc,     // NVIDIA
+            Strategy.DdaDownloadAmf, Strategy.DdaDownloadQsv, // AMD, Intel
+            Strategy.DdaDownloadX264, Strategy.GdiX264,       // procesor
+        };
+        if (_lastWorking is { } last) { order.Remove(last); order.Insert(0, last); }
+
+        var dxgi = FindDxgiOutput(_region.Monitor.Handle);
+        foreach (var strategy in order)
+        {
+            if (strategy != Strategy.GdiX264 && dxgi == null) continue;
+            var args = BuildArgs(strategy, dxgi);
+            if (await TryStartFfmpegAsync(args, strategy))
+            {
+                _lastWorking = strategy;
+                _clock.Start();
+                return;
+            }
+        }
+
+        foreach (var a in _audio) { await a.StopAsync(); a.Dispose(); }
+        _audio.Clear();
+        throw new InvalidOperationException("Nie udało się uruchomić nagrywania żadną metodą.\n\n" + string.Join("\n", _log.TakeLast(12)));
+    }
+
+    private void TryStartAudio(Func<AudioRecorder> create)
+    {
+        AudioRecorder? rec = null;
+        try
+        {
+            rec = create();
+            rec.Start();
+            _audio.Add(rec);
+        }
+        catch (Exception ex)
+        {
+            rec?.Dispose();
+            _log.Add("Dźwięk pominięty: " + ex.Message);
+        }
+    }
+
+    private List<string> BuildArgs(Strategy s, (int Adapter, int Output)? dxgi)
+    {
+        var fps = Math.Clamp(_settings.RecordFps, 5, 120).ToString();
+        var gop = (Math.Clamp(_settings.RecordFps, 5, 120) * 2).ToString();
+        var mouse = _settings.ShowCursor ? "1" : "0";
+        var r = _region;
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
+
+        if (s == Strategy.GdiX264)
+        {
+            args.AddRange(new[]
+            {
+                "-f", "gdigrab", "-framerate", fps, "-draw_mouse", mouse,
+                "-offset_x", r.X.ToString(), "-offset_y", r.Y.ToString(),
+                "-video_size", $"{r.Width}x{r.Height}", "-i", "desktop",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-g", gop,
+            });
+        }
+        else
+        {
+            var (adapter, output) = dxgi!.Value;
+            var grab = $"ddagrab=output_idx={output}:framerate={fps}:draw_mouse={mouse}" +
+                       $":video_size={r.Width}x{r.Height}:offset_x={r.MonitorOffsetX}:offset_y={r.MonitorOffsetY}";
+            args.AddRange(new[] { "-init_hw_device", $"d3d11va=dda:{adapter}", "-filter_hw_device", "dda" });
+            switch (s)
+            {
+                case Strategy.DdaNvenc:
+                    args.AddRange(new[] { "-filter_complex", grab + "[v]", "-map", "[v]",
+                        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-g", gop });
+                    break;
+                case Strategy.DdaDownloadNvenc:
+                    args.AddRange(new[] { "-filter_complex", grab + ",hwdownload,format=bgra[v]", "-map", "[v]",
+                        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p", "-g", gop });
+                    break;
+                case Strategy.DdaDownloadAmf:
+                    args.AddRange(new[] { "-filter_complex", grab + ",hwdownload,format=bgra[v]", "-map", "[v]",
+                        "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19", "-qp_b", "19",
+                        "-pix_fmt", "nv12", "-g", gop });
+                    break;
+                case Strategy.DdaDownloadQsv:
+                    args.AddRange(new[] { "-filter_complex", grab + ",hwdownload,format=bgra[v]", "-map", "[v]",
+                        "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "19", "-pix_fmt", "nv12", "-g", gop });
+                    break;
+                default:
+                    args.AddRange(new[] { "-filter_complex", grab + ",hwdownload,format=bgra[v]", "-map", "[v]",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-g", gop });
+                    break;
+            }
+        }
+        args.Add(RawVideo);
+        return args;
+    }
+
+    private async Task<bool> TryStartFfmpegAsync(List<string> args, Strategy strategy)
+    {
+        TryDelete(RawVideo);
+        var p = new Process { StartInfo = FFmpeg.StartInfo(FFmpeg.FfmpegPath!, args, redirectStdin: true), EnableRaisingEvents = true };
+        var firstFrame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var errors = new List<string>();
+        p.OutputDataReceived += (_, e) =>
+        {
+            // -progress pipe:1 wypisuje m.in. "frame=123"
+            if (e.Data != null && e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var n) && n > 0)
+                firstFrame.TrySetResult(true);
+        };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.Add(e.Data); };
+        p.Exited += (_, _) => firstFrame.TrySetResult(false);
+
+        try
+        {
+            p.Start();
+        }
+        catch (Exception ex)
+        {
+            _log.Add($"[{strategy}] nie wystartował: {ex.Message}");
+            p.Dispose();
+            return false;
+        }
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+
+        var done = await Task.WhenAny(firstFrame.Task, Task.Delay(8000));
+        if (done == firstFrame.Task && firstFrame.Task.Result && !p.HasExited)
+        {
+            _ffmpeg = p;
+            _log.Add($"Nagrywanie metodą {strategy}");
+            return true;
+        }
+
+        try { if (!p.HasExited) p.Kill(true); } catch { }
+        try { p.WaitForExit(2000); } catch { }
+        lock (errors) _log.Add($"[{strategy}] nie działa: " + string.Join(" | ", errors.TakeLast(3)));
+        p.Dispose();
+        return false;
+    }
+
+    /// <summary>Zatrzymuje nagrywanie i zwraca ścieżkę do gotowego MP4 (obraz + zmiksowany dźwięk).</summary>
+    public async Task<string> StopAsync()
+    {
+        _clock.Stop();
+        var stopTasks = _audio.Select(a => a.StopAsync()).ToList();
+        if (_ffmpeg != null)
+        {
+            try
+            {
+                await _ffmpeg.StandardInput.WriteAsync("q");
+                await _ffmpeg.StandardInput.FlushAsync();
+            }
+            catch { }
+            var exited = await Task.Run(() => _ffmpeg.WaitForExit(15000));
+            if (!exited) { try { _ffmpeg.Kill(true); } catch { } }
+        }
+        await Task.WhenAll(stopTasks);
+
+        if (!File.Exists(RawVideo) || new FileInfo(RawVideo).Length == 0)
+            throw new InvalidOperationException("Nagranie jest puste.\n\n" + string.Join("\n", _log.TakeLast(8)));
+
+        return await MuxAsync();
+    }
+
+    private async Task<string> MuxAsync()
+    {
+        var output = Path.Combine(_sessionDir, "nagranie.mp4");
+        var videoDuration = await FFmpeg.GetDurationAsync(RawVideo);
+
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", RawVideo };
+        var tracks = new List<int>();
+        foreach (var a in _audio)
+        {
+            var d = a.DurationSeconds();
+            if (d < 0.2) continue;
+            // Dźwięk wystartował wcześniej niż obraz, a oba zatrzymały się razem -> nadmiar jest na początku.
+            var offset = Math.Max(0, d - videoDuration);
+            args.AddRange(new[] { "-ss", FFmpeg.Inv(offset, "0.000"), "-i", a.FilePath });
+            tracks.Add(tracks.Count + 1);
+        }
+
+        args.AddRange(new[] { "-map", "0:v:0" });
+        if (tracks.Count == 1)
+        {
+            args.AddRange(new[] { "-map", "1:a:0" });
+        }
+        else if (tracks.Count > 1)
+        {
+            var inputs = string.Concat(tracks.Select(i => $"[{i}:a]"));
+            args.AddRange(new[] { "-filter_complex", $"{inputs}amix=inputs={tracks.Count}:duration=longest:normalize=0[a]", "-map", "[a]" });
+        }
+        args.AddRange(new[] { "-c:v", "copy" });
+        if (tracks.Count > 0) args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k", "-shortest" });
+        args.AddRange(new[] { "-movflags", "+faststart", output });
+
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);
+        if (r.ExitCode != 0)
+        {
+            // Awaryjnie: sam obraz.
+            _log.Add("Nie udało się dołączyć dźwięku: " + r.StdErr.Trim());
+            r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[]
+                { "-y", "-hide_banner", "-loglevel", "error", "-i", RawVideo, "-c", "copy", "-movflags", "+faststart", output });
+            if (r.ExitCode != 0) throw new InvalidOperationException("Nie udało się zapisać nagrania.\n" + r.StdErr);
+        }
+
+        TryDelete(RawVideo);
+        foreach (var a in _audio) { a.Dispose(); TryDelete(a.FilePath); }
+        _audio.Clear();
+        return output;
+    }
+
+    /// <summary>Szuka wyjścia DXGI (karta, numer wyjścia) dla danego monitora – potrzebne dla ddagrab.</summary>
+    private static (int Adapter, int Output)? FindDxgiOutput(IntPtr hmonitor)
+    {
+        try
+        {
+            using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Success; a++)
+            {
+                using (adapter)
+                {
+                    for (uint o = 0; adapter.EnumOutputs(o, out var output).Success; o++)
+                    {
+                        using (output)
+                        {
+                            if (output.Description.Monitor == hmonitor) return ((int)a, (int)o);
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    public void Dispose()
+    {
+        try { if (_ffmpeg is { HasExited: false }) _ffmpeg.Kill(true); } catch { }
+        _ffmpeg?.Dispose();
+        foreach (var a in _audio) a.Dispose();
+    }
+}

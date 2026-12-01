@@ -1,0 +1,59 @@
+name: Wydanie (instalator)
+
+# Uruchamia się po wypchnięciu taga v*, np.:  git tag v1.2.0 && git push origin v1.2.0
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Wersja (np. 1.2.0) – tylko test budowania, bez wydania'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Wersja z taga
+        id: ver
+        shell: pwsh
+        run: |
+          if ('${{ github.ref_type }}' -eq 'tag') { $v = '${{ github.ref_name }}'.TrimStart('v') } else { $v = '${{ inputs.version }}' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: FFmpeg
+        shell: pwsh
+        run: ./pobierz-ffmpeg.ps1
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Budowanie instalatora
+        shell: pwsh
+        run: ./zbuduj-instalator.ps1 -Version ${{ steps.ver.outputs.version }}
+
+      - name: Wydanie na GitHubie
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Nagrywarka ${{ steps.ver.outputs.version }}
+          files: dist/NagrywarkaSetup-${{ steps.ver.outputs.version }}.exe
+          generate_release_notes: true
+
+      - name: Artefakt (test bez taga)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NagrywarkaSetup-${{ steps.ver.outputs.version }}
+          path: dist/NagrywarkaSetup-${{ steps.ver.outputs.version }}.exe

@@ -1,0 +1,92 @@
+# Nagrywarka
+
+Nagrywanie fragmentu ekranu jak w Narzędziu Wycinanie + przycinanie + automatyczna konwersja
+pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (Ctrl+V w czacie).
+
+## Instalacja (dla znajomych)
+
+1. Pobierz **`NagrywarkaSetup-X.Y.Z.exe`** z zakładki [Releases](https://github.com/Amaystrong/nagrywarka/releases)
+   (albo z linku, który dostałeś).
+2. Uruchom i przeklikaj **Dalej → Zainstaluj → Zakończ**. Nie trzeba uprawnień administratora ani niczego doinstalowywać –
+   .NET i FFmpeg są w środku.
+   - Windows może pokazać „System Windows ochronił ten komputer” (program nie ma płatnego podpisu cyfrowego):
+     kliknij **Więcej informacji → Uruchom mimo to**.
+3. Program startuje w tle (ikona obok zegara). **Ctrl+Shift+R** = nowe nagranie.
+4. Aktualizacje przychodzą same: program co jakiś czas sprawdza GitHuba i pyta „Jest nowa wersja – zaktualizować?”.
+   Ręcznie: przycisk **Sprawdź aktualizacje** w oknie albo w menu ikony.
+5. Odinstalowanie: Ustawienia Windows → Aplikacje → Nagrywarka.
+
+## Jak używać
+
+1. **Nowe nagranie** albo **Ctrl+Shift+R** – skrót działa zawsze, także przy zamkniętym oknie: program siedzi
+   w tle jako ikona obok zegara i domyślnie uruchamia się razem z Windows (do wyłączenia w ustawieniach).
+   X tylko chowa okno; całkiem zamykasz program z menu ikony (prawy klik → **Zakończ**).
+2. Przeciągnij prostokąt (kliknięcie bez przeciągania = cały monitor, Esc = anuluj).
+3. **Start** → odliczanie 3-2-1 → nagrywa. Czerwona ramka i pasek z czasem nie trafiają do nagrania.
+4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
+5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
+   Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
+6. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku → Ctrl+V w Discordzie lub Messengerze.
+   „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.
+
+## Limity rozmiaru (sprawdzone plikami testowymi, 12.2026)
+
+| Cel | Co przeszło / nie przeszło | Zakres po konwersji | Cel |
+|---|---|---|---|
+| Discord (darmowe konto) | 20 900 000 B ✔, 20 971 520 B (20 MiB) ✖ | 20,60 – 20,88 MB | 20,78 MB |
+| Messenger | 25 000 000 B ✔, 25 000 001 B ✖ | 24,70 – 24,98 MB | 24,88 MB |
+| Własny limit (np. Nitro Basic 50) | – | 97 – 99% wpisanej wartości (1 MB = 1 000 000 B) | 98,25% |
+
+Discord mówi w dokumentacji o „20 MiB”, ale w praktyce plik o dokładnie 20 MiB został odrzucony – dlatego trzymamy się
+poniżej sprawdzonych 20,90 MB. Gdyby limity się zmieniły: `AppSettings.Window()`.
+
+## Konwersja (port `Discord_video_converter_v54.bat`)
+
+Domyślnie bez pytań: **AV1, z dźwiękiem (Opus 48 kb/s), oryginalna rozdzielczość, 30 FPS, prędkość 1x**.
+Wszystko zmienisz w oknie głównym (kodek, FPS z opcją Auto, rozdzielczość, prędkość, cel, własny limit).
+
+Enkoder – pierwszy, który działa (sprawdzane próbnym kodowaniem; gdy któryś padnie w trakcie, program przechodzi na następny):
+1. **NVIDIA NVENC** (`av1_nvenc` / `hevc_nvenc` / `h264_nvenc`) – preset p5, `-rc vbr -cq` + `-multipass 2`, jak w .bat,
+2. **AMD AMF** (`av1_amf` / `hevc_amf` / `h264_amf`) – `vbr_peak`,
+3. **Intel Quick Sync** (`av1_qsv` / `hevc_qsv` / `h264_qsv`),
+4. **procesor**: AV1 przez **SVT-AV1** (preset 8, CRF z limitem bitrate – wielokrotnie szybszy od dawnego libaom), `libx265`, `libx264`.
+
+Pętla jak w .bat: bitrate startowy z czasu filmu, potem do 12 prób – za duży → mniejszy bitrate (na minimum CQ +2),
+za mały → większy bitrate. Przycięcie w tym samym przebiegu FFmpeg.
+
+Różnice względem .bat:
+- gdy plik wychodzi mniejszy niż zakres, a enkoder wykorzystał mniej niż 80% dozwolonego bitrate (typowe statyczne
+  nagranie ekranu), nie podnosimy w kółko bitrate jak .bat – jedna próba w CQ 16 i koniec (zwykle 2 próby zamiast 12),
+- gdy po 12 próbach plik jest mniejszy niż zakres, ale mieści się w limicie, liczy się jako sukces zamiast błędu.
+
+## Jak zbudować
+
+Program (do `publish\`): **`zbuduj.bat`** (wymaga .NET 8 SDK; FFmpeg pobierze się sam przez `pobierz-ffmpeg.ps1`).
+
+Instalator (do `dist\NagrywarkaSetup-X.Y.Z.exe`): `powershell -ExecutionPolicy Bypass -File zbuduj-instalator.ps1`
+(wymaga też Inno Setup 6: `winget install JRSoftware.InnoSetup`). Skrypt instalatora: `installer\Nagrywarka.iss`.
+
+### Wydanie nowej wersji (automatycznie przez GitHub Actions)
+
+1. Podbij `<Version>` w `Nagrywarka.csproj` (np. `1.2.0`), commit i push.
+2. `git tag v1.2.0` i `git push origin v1.2.0`.
+3. Workflow `.github/workflows/release.yml` zbuduje instalator i doda go do nowego wydania na GitHubie.
+   Programy znajomych same zaproponują aktualizację (repozytorium musi być **publiczne** – inaczej GitHub nie wpuści
+   sprawdzania wersji ani pobierania bez logowania).
+
+## Jak to działa w środku
+
+- **Obraz**: FFmpeg `ddagrab` (Desktop Duplication, przechwytywanie na GPU) → `h264_nvenc`, plik pośredni wysokiej jakości.
+  Gdy się nie da, kolejno: pobranie klatek do RAM + NVENC, AMD AMF, Intel Quick Sync, `libx264`, a na końcu `gdigrab`.
+- **Dźwięk**: WASAPI (NAudio) – loopback systemu i mikrofon do osobnych WAV, potem zmiksowane i zsynchronizowane z obrazem.
+- **Schowek**: plik jako CF_HDROP (jak Ctrl+C w Eksploratorze). Pliki tymczasowe w `%TEMP%\Nagrywarka`
+  są sprzątane same (gotowe pliki po 6 h, sesje po zamknięciu edytora).
+- **Aktualizacje**: `Updater.cs` – GitHub API `releases/latest`, pobranie `NagrywarkaSetup-*.exe`, uruchomienie z `/SILENT`.
+- Ustawienia: `%APPDATA%\Nagrywarka\settings.json`.
+
+## Wymagania
+
+Windows 10 (1809+) lub 11, 64-bit. AV1 sprzętowo: NVIDIA RTX 40xx+, AMD RX 7000+ albo Intel Arc / Core Ultra;
+na starszym sprzęcie AV1 koduje procesor (SVT-AV1) – wtedy szybciej będzie z H.264.
+
+FFmpeg: build BtbN „win64-gpl” (GPLv3) – https://github.com/BtbN/FFmpeg-Builds, szczegóły w `installer\FFmpeg-LICENSE.txt`.

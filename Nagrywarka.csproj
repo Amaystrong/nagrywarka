@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- WinForms tylko dla ikony w zasobniku; ustawienia DPI są w app.manifest (WPF). -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>Nagrywarka</AssemblyName>
+    <RootNamespace>Nagrywarka</RootNamespace>
+    <Version>1.1.0</Version>
+    <!-- Pozwala zbudowaÄ‡ projekt takĹĽe poza Windows (CI); uruchomiÄ‡ da siÄ™ tylko na Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <!-- WPF wyĹ‚Ä…cza System.IO z ImplicitUsings (konflikt Path z System.Windows.Shapes) â€“ dodajemy go jawnie. -->
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
+  </ItemGroup>
+
+  <!-- ffmpeg.exe i ffprobe.exe z folderu ffmpeg\ sÄ… kopiowane obok programu. -->
+  <ItemGroup>
+    <None Include="ffmpeg\*.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

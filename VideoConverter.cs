@@ -1,0 +1,370 @@
+﻿using System.Globalization;
+
+namespace Nagrywarka;
+
+public sealed record ConvertRequest(
+    string Input,
+    string Output,
+    double TrimStart,
+    double TrimEnd,
+    TargetPlatform Target,
+    VideoCodec Codec,
+    bool IncludeAudio,
+    string Fps,
+    int MaxHeight,
+    double Speed,
+    /// <summary>Zakres rozmiaru (null = bez limitu).</summary>
+    SizeWindow? Window);
+
+public sealed record ConvertProgress(string Message, double? Percent = null, bool IsLogLine = false);
+
+public sealed record ConvertResult(string Path, long Bytes, string Summary);
+
+/// <summary>
+/// Port logiki "Discord Video Converter v54" (.bat) – bez pytań, ustawienia biorą się z AppSettings.
+///  - NVENC z iteracyjną pętlą CQ + bitrate; bez NVIDII: AMD AMF, Intel Quick Sync, a na końcu CPU (SVT-AV1/x264/x265),
+///  - dźwięk Opus 48 kb/s, przyspieszenie przez setpts/atempo,
+///  - zakres rozmiaru z AppSettings.Window (Discord 20,60–20,88 MB, Messenger 24,70–24,98 MB – sprawdzone testami),
+///  - przycinanie (początek/koniec) w tym samym przebiegu FFmpeg.
+/// </summary>
+public static class VideoConverter
+{
+    private const int MinRate = 120;
+    private const int MaxRate = 30000;
+    private const int MinCq = 16;
+    private const int StartCq = 20;
+    private const int MaxCq = 34;
+    private const int MaxIterations = 12;
+    private const int AudioK = 48;
+
+
+    private enum EncKind { Nvenc, Amf, Qsv, Cpu }
+
+    private sealed class Plan
+    {
+        public required string Encoder;
+        public required EncKind Kind;
+        /// <summary>Kolejne enkodery do wypróbowania, gdyby obecny padł w trakcie kodowania.</summary>
+        public required Queue<(string Name, EncKind Kind)> Fallbacks;
+        /// <summary>NVENC i CPU łączą CQ/CRF z limitem bitrate; AMF/QSV kodują po samym bitrate.</summary>
+        public bool UsesCq => Kind is EncKind.Nvenc or EncKind.Cpu;
+        public required string FpsText;
+        public required int Gop;
+        public required int? Height;
+        public required double EffectiveDuration;
+        public required bool Audio;
+    }
+
+    public static async Task<ConvertResult> ConvertAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
+    {
+        var plan = await PrepareAsync(req, progress, ct);
+        var window = req.Window;
+        var work = Path.Combine(Path.GetDirectoryName(req.Output)!, "praca.mp4");
+
+        if (window == null)
+        {
+            // Bez limitu: jedno kodowanie w stałej jakości (CQ/CRF 20, bez ograniczania bitrate).
+            progress.Report(new ConvertProgress($"Kodowanie {req.Codec} ({plan.Encoder}), CQ/CRF {StartCq}…", 0, true));
+            await EncodeWithFallbackAsync(req, plan, StartCq, null, work, progress, 1, ct);
+            return Finish(work, req, plan, StartCq);
+        }
+
+        long target = window.Target, low = window.Low, safe = window.Safe, limit = window.Limit;
+
+        int cq = StartCq;
+        int rate = StartRate(target, plan);
+        int? prevRate = null;
+        long? prevSize = null;
+        long size = 0;
+
+        progress.Report(new ConvertProgress(
+            $"Cel: {Mb(target)} MB (zakres {Mb(low)}–{Mb(safe)} MB) · {req.Codec} przez {plan.Encoder}" +
+            $" · {plan.FpsText} FPS · {(plan.Height is { } h ? h + "p" : "oryginalna rozdzielczość")} · {FFmpeg.Inv(req.Speed)}x" +
+            $" · czas wyjściowy {plan.EffectiveDuration:0.0} s", null, true));
+
+        for (int iter = 1; ; iter++)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress.Report(new ConvertProgress($"[Próba {iter}/{MaxIterations}] CQ/CRF: {cq}  bitrate: {rate} kb/s", 0, true));
+            size = await EncodeWithFallbackAsync(req, plan, cq, rate, work, progress, iter, ct);
+            progress.Report(new ConvertProgress($"    Wynik: {Mb(size)} MB", null, true));
+
+            if (size > safe)
+            {
+                // TOO_BIG
+                if (iter >= MaxIterations) throw new InvalidOperationException(
+                    $"Po {MaxIterations} próbach nie udało się zmieścić w {Mb(safe)} MB (ostatni wynik {Mb(size)} MB).");
+                int next = (int)Math.Floor(rate * (target / (double)size));
+                if (next >= rate) next = rate - 1;
+                if (next < MinRate) next = MinRate;
+                if (next < rate)
+                {
+                    progress.Report(new ConvertProgress("    Plik za duży – zmniejszam bitrate.", null, true));
+                    rate = next;
+                    continue;
+                }
+                if (cq >= MaxCq || !plan.UsesCq) throw new InvalidOperationException(
+                    $"Film nie mieści się w {Mb(limit)} MB nawet przy minimalnym bitrate i CQ {cq}.\n" +
+                    "Zmniejsz FPS lub rozdzielczość, wyłącz dźwięk, przyspiesz film albo przytnij go bardziej.");
+                cq += 2;
+                rate = StartRate(target, plan);
+                prevRate = null; prevSize = null;
+                continue;
+            }
+
+            if (size >= low) break; // DONE – w zakresie
+
+            // TOO_SMALL
+            if (iter >= MaxIterations) break; // mieści się w limicie, więc w przeciwieństwie do .bat traktujemy to jako sukces
+            double usedKbps = size * 8 / plan.EffectiveDuration / 1000;
+            // Czy enkoder w ogóle dobił do limitu bitrate? Nagrania ekranu (statyczne) zwykle nie – wtedy podnoszenie
+            // bitrate nic nie daje, a .bat robił przez to nawet 12 wolnych prób.
+            bool capBinding = usedKbps >= 0.8 * (rate + (plan.Audio ? AudioK : 0));
+            bool stall = prevRate is { } r0 && prevSize is { } s0 && rate > r0 &&
+                         (rate - r0) / (double)r0 >= 0.05 && (size - s0) / (double)s0 < 0.005;
+            if (capBinding && !stall && rate < MaxRate)
+            {
+                prevRate = rate; prevSize = size;
+                int next = (int)Math.Ceiling(rate * (target / (double)size));
+                if (next <= rate) next = rate + 1;
+                if (next > MaxRate) next = MaxRate;
+                progress.Report(new ConvertProgress("    Plik za mały – zwiększam bitrate.", null, true));
+                rate = next;
+                continue;
+            }
+            // MORE_QUALITY: enkoder nie wykorzystał nawet limitu bitrate -> jedna ostatnia próba w najwyższej jakości i koniec
+            if (cq <= MinCq || !plan.UsesCq) break; // AMF/QSV kodują tylko po bitrate – wyższa jakość nic nie da
+            cq = MinCq;
+            progress.Report(new ConvertProgress($"    Film łatwo się kompresuje ({Mb(size)} MB) – ostatnia próba w najwyższej jakości (CQ/CRF {cq}).", null, true));
+            prevRate = null; prevSize = null;
+        }
+
+        return Finish(work, req, plan, cq);
+    }
+
+    private static ConvertResult Finish(string work, ConvertRequest req, Plan plan, int cq)
+    {
+        if (File.Exists(req.Output)) File.Delete(req.Output);
+        File.Move(work, req.Output);
+        var bytes = new FileInfo(req.Output).Length;
+        var summary = $"{Mb(bytes)} MB · {req.Codec} ({plan.Encoder}) · CQ/CRF {cq} · {plan.FpsText} FPS";
+        return new ConvertResult(req.Output, bytes, summary);
+    }
+
+    private static async Task<Plan> PrepareAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
+    {
+        progress.Report(new ConvertProgress("Sprawdzanie enkoderów…"));
+        // Kolejność: NVIDIA (NVENC) -> AMD (AMF) -> Intel (Quick Sync) -> procesor.
+        // Na CPU dla AV1 szybki SVT-AV1 zamiast libaom (libaom potrafił kodować minutami).
+        var prefix = req.Codec switch { VideoCodec.H264 => "h264", VideoCodec.HEVC => "hevc", _ => "av1" };
+        var cpu = req.Codec switch { VideoCodec.H264 => "libx264", VideoCodec.HEVC => "libx265", _ => "libsvtav1" };
+        var all = new List<(string Name, EncKind Kind)>
+        {
+            ($"{prefix}_nvenc", EncKind.Nvenc), ($"{prefix}_amf", EncKind.Amf), ($"{prefix}_qsv", EncKind.Qsv), (cpu, EncKind.Cpu),
+        };
+        var working = new List<(string Name, EncKind Kind)>();
+        foreach (var e in all)
+            if (await FFmpeg.EncoderWorksAsync(e.Name)) working.Add(e);
+        // Do testów: NAGRYWARKA_ENCODER=h264_amf itp. pomija enkodery przed wskazanym.
+        if (Environment.GetEnvironmentVariable("NAGRYWARKA_ENCODER") is { Length: > 0 } force &&
+            working.FindIndex(w => w.Name == force) is var idx and > 0)
+            working.RemoveRange(0, idx);
+        if (working.Count == 0)
+            throw new InvalidOperationException($"FFmpeg nie ma działającego enkodera {req.Codec} ({string.Join(", ", all.Select(a => a.Name))}).");
+
+        var (encoder, kind) = working[0];
+        if (kind == EncKind.Cpu)
+            progress.Report(new ConvertProgress($"UWAGA: brak sprzętowego kodowania {req.Codec} na tej karcie – używam procesora ({cpu}), potrwa dłużej.", null, true));
+        else if (kind != EncKind.Nvenc)
+            progress.Report(new ConvertProgress($"Kodowanie sprzętowe: {encoder}.", null, true));
+
+        var duration = Math.Max(0.1, req.TrimEnd - req.TrimStart);
+
+        // FPS – "auto" liczone jak w .bat na podstawie czasu źródła
+        string fps; int gop;
+        switch (req.Fps)
+        {
+            case "auto":
+                (fps, gop) = duration <= 120 ? ("30", 60) : duration <= 240 ? ("15", 30) : duration <= 360 ? ("10", 20)
+                           : duration <= 600 ? ("7.5", 15) : ("5", 10);
+                break;
+            default:
+                fps = req.Fps;
+                gop = (int)Math.Round(double.Parse(fps, CultureInfo.InvariantCulture) * 2);
+                break;
+        }
+
+        // Rozdzielczość: 0 = oryginalna, -1 = auto (jak w .bat), inaczej maks. wysokość
+        int? height = req.MaxHeight switch
+        {
+            0 => null,
+            -1 => duration <= 75 ? 1080 : duration <= 120 ? 900 : duration <= 360 ? 720 : duration <= 600 ? 540 : 480,
+            var h => h,
+        };
+
+        var hasAudio = req.IncludeAudio && await FFmpeg.HasAudioAsync(req.Input, ct);
+
+        return new Plan
+        {
+            Encoder = encoder,
+            Kind = kind,
+            Fallbacks = new Queue<(string, EncKind)>(working.Skip(1)),
+            FpsText = fps,
+            Gop = gop,
+            Height = height,
+            EffectiveDuration = duration / req.Speed,
+            Audio = hasAudio,
+        };
+    }
+
+    /// <summary>Ile kb/s na obraz wypada przy danym limicie i długości filmu (do podglądu w edytorze).</summary>
+    public static int EstimateVideoKbps(SizeWindow? window, double effectiveSeconds, bool audio)
+    {
+        if (window == null || effectiveSeconds <= 0.05) return 0;
+        var r = window.Target * 8.0 / effectiveSeconds / 1000 - (audio ? AudioK : 0);
+        return (int)Math.Max(0, r);
+    }
+
+    // CALC_START_RATE z .bat
+    private static int StartRate(long targetBytes, Plan plan)
+    {
+        var audioK = plan.Audio ? AudioK : 0;
+        var r = (int)Math.Floor(targetBytes * 8 / plan.EffectiveDuration / 1000 - audioK - 64);
+        return Math.Clamp(r, MinRate, MaxRate);
+    }
+
+    /// <summary>Koduje; gdy enkoder padnie (np. sterownik AMD/Intel nie obsłuży opcji), przechodzi na następny z listy.</summary>
+    private static async Task<long> EncodeWithFallbackAsync(ConvertRequest req, Plan plan, int cq, int? rate, string work,
+        IProgress<ConvertProgress> progress, int iter, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                return await EncodeAsync(req, plan, cq, rate, work, progress, iter, ct);
+            }
+            catch (InvalidOperationException ex) when (!ct.IsCancellationRequested && plan.Fallbacks.Count > 0)
+            {
+                var (name, kind) = plan.Fallbacks.Dequeue();
+                progress.Report(new ConvertProgress($"    {plan.Encoder} nie zadziałał ({ex.Message.Split('\n').Last(l => l.Trim().Length > 0).Trim()}) – przechodzę na {name}.", null, true));
+                plan.Encoder = name;
+                plan.Kind = kind;
+            }
+        }
+    }
+
+    private static async Task<long> EncodeAsync(ConvertRequest req, Plan plan, int cq, int? rate, string work,
+        IProgress<ConvertProgress> progress, int iter, CancellationToken ct)
+    {
+        if (File.Exists(work)) File.Delete(work);
+
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
+        if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
+        args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Input });
+        args.AddRange(new[] { "-map", "0:v:0" });
+        if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
+
+        var vf = new List<string>();
+        if (Math.Abs(req.Speed - 1) > 0.001) vf.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
+        if (plan.Height is { } h) vf.Add($"scale=-2:'min({h},ih)':flags=lanczos");
+        else vf.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2"); // yuv420p wymaga parzystych wymiarów
+        vf.Add($"fps={plan.FpsText}");
+        args.AddRange(new[] { "-vf", string.Join(",", vf) });
+
+        args.AddRange(new[] { "-c:v", plan.Encoder });
+        args.AddRange(VideoOptions(plan, cq, rate));
+        args.AddRange(new[] { "-g", plan.Gop.ToString() });
+        if (plan.Kind is EncKind.Amf or EncKind.Qsv) args.AddRange(new[] { "-pix_fmt", "nv12" });
+        else args.AddRange(new[] { "-pix_fmt", "yuv420p", "-bf", "2" });
+
+        if (plan.Audio)
+        {
+            var atempo = AtempoChain(req.Speed);
+            if (atempo != null) args.AddRange(new[] { "-af", atempo });
+            args.AddRange(new[] { "-c:a", "libopus", "-b:a", $"{AudioK}k", "-vbr", "on" });
+        }
+        else args.Add("-an");
+
+        args.AddRange(new[] { "-movflags", "+faststart", work });
+
+        var total = plan.EffectiveDuration;
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args, ct, line =>
+        {
+            if (line.StartsWith("out_time_us=") && long.TryParse(line.AsSpan(12), out var us) && us > 0)
+            {
+                var pct = Math.Clamp(us / 1_000_000.0 / total * 100, 0, 100);
+                progress.Report(new ConvertProgress($"Próba {iter}: kodowanie… {pct:0}%", pct));
+            }
+        });
+        if (r.ExitCode != 0 || !File.Exists(work))
+            throw new InvalidOperationException(
+                $"Błąd kodowania ({plan.Encoder}, CQ/CRF {cq}, bitrate {rate?.ToString() ?? "-"} kb/s).\n\n{r.StdErr.Trim()}");
+        return new FileInfo(work).Length;
+    }
+
+    // SET_ENCODER_OPTIONS z .bat
+    private static IEnumerable<string> VideoOptions(Plan plan, int cq, int? rate)
+    {
+        var q = cq.ToString();
+        string[] Cap(int r) => new[] { "-b:v", $"{r}k", "-maxrate", $"{r}k", "-bufsize", $"{r}k" };
+        switch (plan.Kind)
+        {
+            case EncKind.Nvenc:
+            {
+                var list = new List<string> { "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", q, "-multipass", "2" };
+                if (rate is { } r) list.AddRange(Cap(r));
+                else list.AddRange(new[] { "-b:v", "0" });
+                return list;
+            }
+            case EncKind.Amf:
+            {
+                var list = new List<string> { "-quality", "quality" };
+                if (rate is { } r) list.AddRange(new[] { "-rc", "vbr_peak", "-b:v", $"{r}k", "-maxrate", $"{r}k", "-bufsize", $"{2 * r}k" });
+                else
+                {
+                    // av1_amf ma skalę QP 0–255 (h264/hevc 0–51)
+                    var qp = plan.Encoder.StartsWith("av1") ? (cq * 4).ToString() : q;
+                    list.AddRange(new[] { "-rc", "cqp", "-qp_i", qp, "-qp_p", qp });
+                    if (plan.Encoder.StartsWith("h264")) list.AddRange(new[] { "-qp_b", qp });
+                }
+                return list;
+            }
+            case EncKind.Qsv:
+            {
+                var list = new List<string> { "-preset", "slow" };
+                if (rate is { } r) list.AddRange(new[] { "-b:v", $"{r}k", "-maxrate", $"{r}k", "-bufsize", $"{2 * r}k" });
+                else list.AddRange(new[] { "-global_quality", q });
+                return list;
+            }
+            default:
+            {
+                var list = plan.Encoder switch
+                {
+                    // SVT-AV1: CRF z limitem bitrate („capped CRF”) – wielokrotnie szybszy od libaom
+                    "libsvtav1" => new List<string> { "-preset", "8", "-crf", q },
+                    "libx265" => new List<string> { "-preset", "medium", "-crf", q },
+                    _ => new List<string> { "-preset", "slow", "-crf", q },
+                };
+                if (rate is { } r)
+                {
+                    if (plan.Encoder == "libsvtav1") list.AddRange(new[] { "-maxrate", $"{r}k", "-bufsize", $"{2 * r}k" });
+                    else list.AddRange(Cap(r));
+                }
+                return list;
+            }
+        }
+    }
+
+    /// <summary>atempo przyjmuje maks. 2.0, więc większe przyspieszenia składamy z kilku filtrów (jak w .bat).</summary>
+    private static string? AtempoChain(double speed)
+    {
+        if (Math.Abs(speed - 1) < 0.001) return null;
+        var parts = new List<string>();
+        var s = speed;
+        while (s > 2.0) { parts.Add("atempo=2"); s /= 2.0; }
+        parts.Add($"atempo={FFmpeg.Inv(s, "0.####")}");
+        return string.Join(",", parts);
+    }
+
+    private static string Mb(long bytes) => (bytes / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture);
+}
