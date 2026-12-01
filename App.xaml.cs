@@ -368,7 +368,11 @@ public partial class App : Application
     {
         Directory.CreateDirectory(dir);
         var log = new System.Text.StringBuilder();
-        void L(string s) => log.AppendLine($"{DateTime.Now:HH:mm:ss.fff} {s}");
+        var logFile = Path.Combine(dir, "mysz-test.txt");
+        File.WriteAllText(logFile, "");
+        void L(string s) { var line = $"{DateTime.Now:HH:mm:ss.fff} {s}"; log.AppendLine(line); File.AppendAllText(logFile, line + Environment.NewLine); }
+        AppDomain.CurrentDomain.UnhandledException += (_, ev) => File.AppendAllText(logFile, "CRASH: " + ev.ExceptionObject + Environment.NewLine);
+        DispatcherUnhandledException += (_, ev) => { File.AppendAllText(logFile, "UI-BŁĄD: " + ev.Exception + Environment.NewLine); ev.Handled = true; };
         EditorWindow? ed = null;
         try
         {
@@ -446,7 +450,7 @@ public partial class App : Application
             ed.TestSnapshot(Path.Combine(dir, "edytor-po-tescie.png"));
         }
         catch (Exception ex) { L(ex.ToString()); }
-        File.WriteAllText(Path.Combine(dir, "mysz-test.txt"), log.ToString());
+        L("koniec testu");
         _tray?.Dispose();
         Environment.Exit(0);
     }

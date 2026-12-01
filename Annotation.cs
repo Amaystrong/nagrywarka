@@ -114,16 +114,18 @@ public sealed class Annotation
             double rad = pad * scale * 0.9;
             dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(200, 0x14, 0x14, 0x18)), null, r, rad, rad);
         }
+        // Uwaga: pusty tekst daje zamrożone Geometry.Empty – dlatego przesunięcie/skala przez PushTransform,
+        // a nie przez geo.Transform (ustawienie go na zamrożonej geometrii rzucało wyjątek przy nowym tekście).
         var geo = ft.BuildGeometry(new Point(0, 0));
-        var tg = new TransformGroup();
-        tg.Children.Add(new ScaleTransform(scale, scale));
         var origin = map(new Point(P1.X + pad, P1.Y + pad));
-        tg.Children.Add(new TranslateTransform(origin.X, origin.Y));
-        geo.Transform = tg;
-        double stroke = Math.Max(1.5, TextSize * videoHeight * 0.14 * scale);
+        dc.PushTransform(new TranslateTransform(origin.X, origin.Y));
+        dc.PushTransform(new ScaleTransform(scale, scale));
+        double stroke = Math.Max(1.5 / scale, TextSize * videoHeight * 0.14); // w jednostkach wideo (skalowane wyżej)
         if (!TextBackground)
             dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), stroke) { LineJoin = PenLineJoin.Round }, geo);
         dc.DrawGeometry(new SolidColorBrush(Color), null, geo);
+        dc.Pop();
+        dc.Pop();
     }
 
     /// <summary>Linia skrócona o grot + wypełniony trójkątny grot w punkcie końcowym.</summary>
