@@ -241,6 +241,8 @@ public partial class EditorWindow : Window
         _toolText.Click += (_, _) => SetTool(AnnotationKind.Text);
         _toolPen = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolPen.Click += (_, _) => SetTool(AnnotationKind.Pen);
+        // podpisy przy ikonach – od razu widać, które narzędzie rysuje
+        _toolSelect.Label = "Zaznacz"; _toolPen.Label = "Pędzel"; _toolArrow.Label = "Strzałka"; _toolBox.Label = "Ramka"; _toolText.Label = "Tekst";
         DrawToolbar.Children.Add(_toolSelect);
         DrawToolbar.Children.Add(_toolPen);
         DrawToolbar.Children.Add(_toolArrow);
@@ -290,6 +292,7 @@ public partial class EditorWindow : Window
         _fontSizeBox.PreviewMouseWheel += (_, e) => { StepFontSize(e.Delta > 0 ? +2 : -2); e.Handled = true; };
         var up = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Większa czcionka" };
         var down = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Mniejsza czcionka", Margin = new Thickness(0, 2, 0, 0) };
+        _fontUp = up;
         up.Click += (_, _) => StepFontSize(+2);
         down.Click += (_, _) => StepFontSize(-2);
         var arrows = new StackPanel { Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -319,11 +322,12 @@ public partial class EditorWindow : Window
 
         Annotations.TextEditRequested += (a, isNew) => BeginTextEdit(a, isNew);
         Annotations.Hint += h => SetStatus(StatusKind.Info, h);
-        SetTool(AnnotationKind.Arrow); // od razu można rysować strzałkę (wybrane narzędzie jest podświetlone)
+        SetTool(AnnotationKind.Pen); // domyślnie Pędzel – od razu można rysować (wybrane narzędzie jest podświetlone)
         SetColor(DrawColors[0].Color);
     }
 
     private TextBox? _fontSizeBox;
+    private Button? _fontUp;
 
     private void StepFontSize(int delta)
     {
@@ -376,26 +380,43 @@ public partial class EditorWindow : Window
         _undoAtTextStart = _undo.Count;
         _editing = a;
         _editingNew = isNew;
-        var r = Annotations.ScreenRect(a);
-        Canvas.SetLeft(TextEditor, r.Left);
-        Canvas.SetTop(TextEditor, r.Top);
-        TextEditor.FontFamily = a.Font == "Segoe" ? new FontFamily("Segoe UI") : new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Montserrat");
-        TextEditor.FontWeight = a.Font == "Segoe" ? FontWeights.SemiBold : FontWeights.ExtraBold;
-        TextEditor.FontSize = Math.Max(14, a.TextSize * _videoH * Annotations.ScreenScale);
-        TextEditor.Foreground = new SolidColorBrush(a.Color);
+        Annotations.Editing = a; // rysunek tekstu ukryty – widać tylko pole edycji (jedna warstwa)
         TextEditor.Text = a.Text;
-        // pole o stałej szerokości → zawijanie jak na filmie
-        if (a.TextWidth > 1) { TextEditor.Width = Math.Max(60, r.Width); TextEditor.TextWrapping = TextWrapping.Wrap; }
-        else { TextEditor.Width = double.NaN; TextEditor.TextWrapping = TextWrapping.NoWrap; }
+        RefreshTextEditor();
         TextEditor.Visibility = Visibility.Visible;
+        Annotations.Refresh();
         TextEditor.Focus();
         TextEditor.CaretIndex = TextEditor.Text.Length;
+    }
+
+    /// <summary>
+    /// Pole edycji wygląda jak gotowy tekst: ta sama czcionka, rozmiar, kolor, szerokość i położenie (bez osobnego tła).
+    /// Wołane też przy zmianie rozmiaru / koloru / czcionki / tła / szerokości w trakcie edycji.
+    /// </summary>
+    private void RefreshTextEditor()
+    {
+        if (_editing is not { } a) return;
+        double s = Annotations.ScreenScale;
+        var r = Annotations.ScreenRect(a);
+        double pad = a.TextPadding(_videoH) * s;
+        Canvas.SetLeft(TextEditor, r.Left + pad - 1);
+        Canvas.SetTop(TextEditor, r.Top + pad - 1);
+        TextEditor.FontFamily = a.Font == "Segoe" ? new FontFamily("Segoe UI") : new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Montserrat");
+        TextEditor.FontWeight = a.Font == "Segoe" ? FontWeights.SemiBold : FontWeights.ExtraBold;
+        TextEditor.FontSize = Math.Max(6, a.TextSize * _videoH * s);
+        TextEditor.Foreground = new SolidColorBrush(a.Color);
+        TextEditor.Background = a.TextBackground ? new SolidColorBrush(Color.FromArgb(200, 0x14, 0x14, 0x18)) : Brushes.Transparent;
+        // pole o stałej szerokości → zawijanie jak na filmie
+        if (a.TextWidth > 1) { TextEditor.Width = a.TextWidth * s + 2; TextEditor.TextWrapping = TextWrapping.Wrap; }
+        else { TextEditor.Width = double.NaN; TextEditor.TextWrapping = TextWrapping.NoWrap; }
+        TextEditor.MinWidth = Math.Max(20, a.TextSize * _videoH * s * 2);
     }
 
     private void EndTextEdit(bool commit)
     {
         if (_editing is not { } a) return;
         _editing = null;
+        Annotations.Editing = null;
         TextEditor.Visibility = Visibility.Collapsed;
         var text = TextEditor.Text.TrimEnd();
         bool hasText = !string.IsNullOrWhiteSpace(text);
@@ -444,6 +465,20 @@ public partial class EditorWindow : Window
     internal (int VideoW, int VideoH) TestProbe() => (_videoW, _videoH);
     internal void TestSeekEnd() { PausePlayback(); SeekTo(Timeline.End); }
     internal int TestPenPoints(Index i) => _ann[i].Points.Count;
+    internal Point TestFontUpButton() => _fontUp!.PointToScreen(new Point(_fontUp.ActualWidth / 2, _fontUp.ActualHeight / 2));
+    internal double TestEditorFontSize => TextEditor.FontSize;
+    internal bool TestEditingHidden => Annotations.Editing != null;
+    /// <summary>Czy na początku pociągnięcia jest „haczyk” (zawrócenie kierunku w pierwszych punktach).</summary>
+    internal bool TestPenHook(Index i)
+    {
+        var pts = _ann[i].Points;
+        for (int k = 1; k + 1 < Math.Min(pts.Count, 8); k++)
+        {
+            var a = pts[k] - pts[k - 1]; var b = pts[k + 1] - pts[k];
+            if (a.Length > 0.5 && b.Length > 0.5 && Vector.Multiply(a, b) / (a.Length * b.Length) < -0.2) return true;
+        }
+        return false;
+    }
     internal Point TestPenPoint(Index i, int k) => _ann[i].Points[k];
     internal double TestPosition => Timeline.Position;
     internal bool TestVisibleNow(Index i) => _ann.Count > 0 && _ann[i].VisibleAt(Timeline.Position);
@@ -569,6 +604,7 @@ public partial class EditorWindow : Window
 
     private void AnnotationsChanged()
     {
+        RefreshTextEditor(); // edytowany tekst od razu w nowym rozmiarze / kolorze / czcionce
         Annotations.Refresh();
         AnnTrack.Selected = Annotations.Selected;
         AnnTrack.Refresh();

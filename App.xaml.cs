@@ -521,6 +521,37 @@ public partial class App : Application
             await DragTo(pp, new Point(pp.X + 40, pp.Y + 60));
             L($"pędzel przesunięty: {before2} → {ed.TestDescribe(^1)}; rysunków {ed.TestCount}");
 
+            // 6g) pędzel: pociągnięcia zaczęte wolno i szybko w różnych kierunkach – bez haczyka na starcie
+            await Key(0x50);
+            foreach (var (sx, sy, dx, dy, slow) in new[] { (0.2, 0.2, 1.0, 0.0, true), (0.6, 0.3, -1.0, 0.6, false), (0.4, 0.7, 0.3, -1.0, true), (0.8, 0.8, -1.0, -0.4, false) })
+            {
+                var s0 = ed.TestPreviewPoint(sx, sy);
+                Mouse(s0); await Task.Delay(80);
+                ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(30);
+                for (int k = 1; k <= 25; k++)
+                {
+                    double step = slow ? (k < 6 ? 1.5 : 6) : 14;
+                    s0 = new Point(s0.X + dx * step, s0.Y + dy * step);
+                    Mouse(s0); await Task.Delay(slow ? 25 : 8);
+                }
+                ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(250);
+                L($"pędzel ({(slow ? "wolno" : "szybko")}, kierunek {dx},{dy}): rysunków {ed.TestCount}, ostatni {ed.TestDescribe(^1).Split('“')[0]}, punktów {ed.TestPenPoints(^1)}, haczyk na starcie: {(ed.TestPenHook(^1) ? "TAK" : "nie")}");
+            }
+            // kropka – samo kliknięcie pędzlem
+            int cd = ed.TestCount;
+            await Click(ed.TestPreviewPoint(0.5, 0.5));
+            L($"klik pędzlem: rysunków {cd} → {ed.TestCount} (kropka)");
+
+            // 6h) zmiana rozmiaru czcionki W TRAKCIE edycji tekstu – jedna warstwa
+            await Key(0x54);
+            await Click(ed.TestPreviewPoint(0.55, 0.15));
+            foreach (var ch in new byte[] { 0x41, 0x42, 0x43 }) await Key(ch);
+            double f0 = ed.TestEditorFontSize;
+            await Click(ed.TestFontUpButton()); await Click(ed.TestFontUpButton()); await Click(ed.TestFontUpButton());
+            L($"rozmiar w trakcie edycji: pole edycji {f0:0.0} → {ed.TestEditorFontSize:0.0} px, edycja trwa: {ed.TestTextEditorVisible}, rysunek pod spodem ukryty: {ed.TestEditingHidden}");
+            await Key(0x0D);
+            L($"po Enter: ostatni {ed.TestDescribe(^1)}");
+
             // 7) okno zmaksymalizowane, odtwarzanie w trakcie – rysowanie strzałki
             ed.WindowState = WindowState.Maximized;
             await Task.Delay(1200);

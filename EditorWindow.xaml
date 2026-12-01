@@ -43,7 +43,7 @@
                         <local:AnnotationLayer x:Name="Annotations"/>
                         <Canvas x:Name="TextEditCanvas">
                             <TextBox x:Name="TextEditor" Visibility="Collapsed" MinWidth="160" AcceptsReturn="False" FontSize="18"
-                                     Background="#E6161718" Foreground="White" BorderBrush="{StaticResource AccentBrush}"
+                                     Background="Transparent" Foreground="White" BorderBrush="#99FFFFFF" Padding="0" CaretBrush="White"
                                      PreviewKeyDown="TextEditor_PreviewKeyDown" LostKeyboardFocus="TextEditor_LostFocus"
                                      ToolTip="Enter = gotowe, Shift+Enter = nowa linia, Esc = anuluj"/>
                         </Canvas>
@@ -59,7 +59,10 @@
 
                 <StackPanel Grid.Row="2" Margin="0,4,0,0">
                     <local:TrimSlider x:Name="Timeline"/>
-                    <local:AnnotationTrack x:Name="AnnTrack" ToolTip="Czas widoczności rysunków – przeciągnij końce paska"/>
+                    <!-- stała wysokość: nowe paski nie zmniejszają podglądu (zmiana rozmiaru w trakcie rysowania psuła pędzel) -->
+                    <ScrollViewer Height="58" VerticalScrollBarVisibility="Auto" Margin="0,2,0,0">
+                        <local:AnnotationTrack x:Name="AnnTrack" ToolTip="Czas widoczności rysunków – przeciągnij końce paska"/>
+                    </ScrollViewer>
                 </StackPanel>
 
                 <!-- Odtwarzanie -->

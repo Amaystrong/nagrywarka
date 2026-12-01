@@ -586,10 +586,18 @@ public static class RegionSelector
                 X1 = 0, Y1 = 0, X2 = 18, Y2 = 18, Stroke = _fg, StrokeThickness = 2, StrokeEndLineCap = PenLineCap.Round, StrokeStartLineCap = PenLineCap.Round,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
-            var grid = new Grid();
+            var grid = new Grid { Width = 32 };
             grid.Children.Add(_glyph);
             grid.Children.Add(_slash);
-            var border = new Border { Background = _bg, CornerRadius = new CornerRadius(7), Child = grid };
+            _labelText = new TextBlock
+            {
+                Foreground = _fg, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0), Visibility = Visibility.Collapsed,
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(grid);
+            row.Children.Add(_labelText);
+            var border = new Border { Background = _bg, CornerRadius = new CornerRadius(7), Child = row };
 
             // szablon bez ContentPresentera-tekstu: cała zawartość to nasza ramka
             var tpl = new ControlTemplate(typeof(Button));
@@ -598,6 +606,20 @@ public static class RegionSelector
             Content = border;
             MouseEnter += (_, _) => border.Opacity = 0.88;
             MouseLeave += (_, _) => border.Opacity = 1;
+        }
+
+        private readonly TextBlock _labelText;
+
+        /// <summary>Podpis obok ikony (np. „Pędzel”) – przycisk robi się szerszy.</summary>
+        public string? Label
+        {
+            get => _labelText.Text;
+            set
+            {
+                _labelText.Text = value ?? "";
+                _labelText.Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible;
+                Width = string.IsNullOrEmpty(value) ? 34 : double.NaN;
+            }
         }
 
         public void Set(string glyph, bool on, string tooltip)

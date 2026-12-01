@@ -69,8 +69,15 @@ public sealed class AnnotationLayer : FrameworkElement
 
     // ---------- przeliczanie współrzędnych ----------
 
-    private double Scale => Math.Min(ActualWidth / VideoSize.Width, ActualHeight / VideoSize.Height);
-    private Vector Offset => new((ActualWidth - VideoSize.Width * Scale) / 2, (ActualHeight - VideoSize.Height * Scale) / 2);
+    // W trakcie przeciągania przeliczanie jest „zamrożone” – gdyby podgląd zmienił rozmiar (np. przez nowy pasek
+    // na osi), punkty nie przeskakują (to dawało haczyk „<” na początku pociągnięcia pędzla).
+    private double? _frozenScale;
+    private Vector? _frozenOffset;
+    private double Scale => _frozenScale ?? Math.Min(ActualWidth / VideoSize.Width, ActualHeight / VideoSize.Height);
+    private Vector Offset => _frozenOffset ?? new((ActualWidth - VideoSize.Width * Scale) / 2, (ActualHeight - VideoSize.Height * Scale) / 2);
+
+    /// <summary>Tekst edytowany w miejscu – nie rysujemy go (pole edycji pokazuje go w tym samym wyglądzie).</summary>
+    public Annotation? Editing { get; set; }
     private Point ToScreen(Point v) => new(Offset.X + v.X * Scale, Offset.Y + v.Y * Scale);
     private Point ToVideo(Point s) => new(
         Math.Clamp((s.X - Offset.X) / Scale, 0, VideoSize.Width),
@@ -84,6 +91,13 @@ public sealed class AnnotationLayer : FrameworkElement
     }
 
     public double ScreenScale => Scale;
+
+    private void Freeze()
+    {
+        _frozenScale = null; _frozenOffset = null;
+        var s = Scale; var o = Offset;
+        _frozenScale = s; _frozenOffset = o;
+    }
     public Point VideoToLayer(Point v) => ToScreen(v);
 
     // ---------- rysowanie ----------
@@ -94,7 +108,7 @@ public sealed class AnnotationLayer : FrameworkElement
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
         if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) return;
         foreach (var a in Items)
-            if (a.VisibleAt(_time) || a == Selected && _drag != Drag.None)
+            if (a != Editing && (a.VisibleAt(_time) || a == Selected && _drag != Drag.None))
                 a.Draw(dc, ToScreen, Scale, VideoSize.Height);
 
         if (Selected is { } s && (s.VisibleAt(_time) || _drag != Drag.None))
@@ -181,6 +195,8 @@ public sealed class AnnotationLayer : FrameworkElement
         // 2) linia / krawędź / tekst istniejącego rysunku – zaznacz i przesuwaj (przy każdym narzędziu);
         //    podwójne kliknięcie w tekst – edycja
         var hit = ItemAt(screen);
+        // pędzlem można rysować także po innych rysunkach – przesuwa się tylko ten aktualnie zaznaczony
+        if (hit != null && Tool == AnnotationKind.Pen && hit != Selected) hit = null;
         if (hit != null)
         {
             Log.Write($"rysunki: trafiony {hit.Kind} → przesuwanie");
@@ -222,6 +238,7 @@ public sealed class AnnotationLayer : FrameworkElement
         }
         _drag = Drag.Drawing;
         _downVideo = v;
+        Freeze();
         CaptureMouse();
         InvalidateVisual();
     }
@@ -232,6 +249,7 @@ public sealed class AnnotationLayer : FrameworkElement
         _drag = d;
         _downVideo = v;
         _orig = a.Clone();
+        Freeze();
         CaptureMouse();
     }
 
@@ -243,7 +261,7 @@ public sealed class AnnotationLayer : FrameworkElement
         {
             int h = HandleAt(screen);
             Cursor = h >= 0 ? HandleCursor(h)
-                : ItemAt(screen) != null ? Cursors.SizeAll       // przesuwanie za linię / krawędź
+                : ItemAt(screen) is { } over && (Tool != AnnotationKind.Pen || over == Selected) ? Cursors.SizeAll // przesuwanie za linię / krawędź
                 : Tool == AnnotationKind.Text ? Cursors.IBeam
                 : Tool != null ? Cursors.Cross
                 : Cursors.Arrow;
@@ -255,8 +273,8 @@ public sealed class AnnotationLayer : FrameworkElement
         switch (_drag)
         {
             case Drag.Drawing when sel.Kind == AnnotationKind.Pen:
-                // pędzel: kolejny punkt, gdy mysz przesunęła się o ≥ 3 px ekranu (mniej szumu, gładsza linia)
-                if (sel.Points.Count == 0 || (v - sel.Points[^1]).Length * Scale >= 3)
+                // pędzel: każdy ruch od naciśnięcia (bez progu kliknięcia); punkty co ≥ 1,5 px ekranu
+                if (sel.Points.Count == 0 || (v - sel.Points[^1]).Length * Scale >= 1.5)
                 {
                     sel.Points.Add(v);
                     sel.UpdatePenBounds();
@@ -325,12 +343,10 @@ public sealed class AnnotationLayer : FrameworkElement
         Log.Write($"rysunki: up tryb {_drag} rysunek {sel?.Kind} ({sel?.P1.X:0},{sel?.P1.Y:0})→({sel?.P2.X:0},{sel?.P2.Y:0}) rysunków {Items.Count}");
         if (_drag == Drag.Drawing && sel?.Kind == AnnotationKind.Pen)
         {
-            if (sel.Points.Count < 2 || (sel.P2 - sel.P1).Length * Scale < 4)
+            if (sel.Points.Count == 1)
             {
-                Items.Remove(sel); // samo kliknięcie pędzlem – nic nie rysujemy
-                Selected = null;
-                SelectionChanged?.Invoke();
-                Hint?.Invoke("Pędzlem rysujesz, przytrzymując lewy przycisk myszy i prowadząc kursor.");
+                sel.Points.Add(sel.Points[0]); // samo kliknięcie pędzlem – kropka
+                sel.UpdatePenBounds();
             }
         }
         else if (_drag == Drag.Drawing && sel != null && (sel.P2 - sel.P1).Length * Scale < 20)
@@ -361,6 +377,8 @@ public sealed class AnnotationLayer : FrameworkElement
         }
         _drag = Drag.None;
         _orig = null;
+        _frozenScale = null;
+        _frozenOffset = null;
         InvalidateVisual();
         Changed?.Invoke();
     }
