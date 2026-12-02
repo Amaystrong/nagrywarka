@@ -79,7 +79,7 @@ public sealed class ReplayBuffer : IDisposable
         if (!Running) { SetStatus("nie udało się uruchomić"); Log.Write("powtórka: żaden enkoder nie zadziałał"); return; }
 
         // dźwięk do bufora w pamięci (system / mikrofon wg ustawień)
-        double keep = _settings.ReplaySeconds + 15;
+        double keep = _settings.ReplaySeconds + 6; // długość + zapas na opóźnienie zapisu
         if (_settings.RecordSystemAudio) TryAddAudio(() => AudioRing.SystemAudio(_clock, keep));
         if (_settings.RecordMicrophone) TryAddAudio(() => AudioRing.Microphone(_clock, keep));
 
@@ -117,7 +117,9 @@ public sealed class ReplayBuffer : IDisposable
             return a;
         }
         // jakość: CQ 23 z limitem ~20 Mb/s – dla nagrań ekranu zwykle 2–8 Mb/s
-        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-delay", "0")); // delay 0: bez kolejki klatek w enkoderze → dokładny zegar
+        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-delay", "0"));
+        // -tune ll: bez kolejki „lookahead” – FFmpeg zużywa ok. 120 MB zamiast ~280 MB pamięci, jakość dla ekranu praktycznie ta sama;
+        // -delay 0: bez kolejki klatek w enkoderze → dokładny zegar
         yield return ("AMD", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-b:v", "12M", "-maxrate", "20M", "-pix_fmt", "nv12"));
         yield return ("Intel", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "25", "-pix_fmt", "nv12"));
         yield return ("CPU", Common(grab + ",hwdownload,format=bgra", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-pix_fmt", "yuv420p"));
@@ -134,8 +136,8 @@ public sealed class ReplayBuffer : IDisposable
             if (e.Data != null && e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var n) && n > 0 && !first.Task.IsCompleted)
             {
                 // pierwsza klatka ≈ chwila startu strumienia (ze zgłoszeniem co ~0,5 s – odejmujemy czas tych klatek)
-                // + ok. 0,13 s: klatki w drodze (przechwycenie → filtr → enkoder), zmierzone testem błysk/pik
-                _videoStart = _clock.Elapsed.TotalSeconds - n / 30.0 - 0.13;
+                // korekta zmierzona testem błysk/pik (NVENC z -tune ll i -delay 0)
+                _videoStart = _clock.Elapsed.TotalSeconds - n / 30.0 + 0.05;
                 first.TrySetResult(true);
             }
         };
@@ -391,20 +393,42 @@ internal sealed class AudioRing : IDisposable
     private readonly LinkedList<(double Start, byte[] Data)> _chunks = new();
     private readonly object _lock = new();
     private WasapiOut? _silence;
-    public WaveFormat Format => _capture.WaveFormat;
+    /// <summary>Format w buforze: 32-bit float z WASAPI zamieniany na 16-bit PCM (połowa pamięci, jakość jak na płycie CD).</summary>
+    public WaveFormat Format { get; }
+    private readonly bool _toPcm16;
 
     private AudioRing(IWaveIn capture, Stopwatch clock, double keepSeconds)
     {
         _capture = capture;
         _clock = clock;
         _keep = keepSeconds;
+        var src = capture.WaveFormat;
+        _toPcm16 = src.Encoding == WaveFormatEncoding.IeeeFloat && src.BitsPerSample == 32
+            || src is WaveFormatExtensible { SubFormat: var sf } && sf == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT && src.BitsPerSample == 32;
+        Format = _toPcm16 ? new WaveFormat(src.SampleRate, 16, src.Channels) : src;
         _capture.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded <= 0) return;
             double now = _clock.Elapsed.TotalSeconds;
-            double dur = e.BytesRecorded / (double)Format.AverageBytesPerSecond;
-            var data = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, data, 0, e.BytesRecorded);
+            byte[] data;
+            if (_toPcm16)
+            {
+                int n = e.BytesRecorded / 4;
+                data = new byte[n * 2];
+                for (int i = 0; i < n; i++)
+                {
+                    float f = BitConverter.ToSingle(e.Buffer, i * 4);
+                    short v = (short)Math.Clamp((int)Math.Round(f * 32767f), short.MinValue, short.MaxValue);
+                    data[i * 2] = (byte)v;
+                    data[i * 2 + 1] = (byte)(v >> 8);
+                }
+            }
+            else
+            {
+                data = new byte[e.BytesRecorded];
+                Buffer.BlockCopy(e.Buffer, 0, data, 0, e.BytesRecorded);
+            }
+            double dur = data.Length / (double)Format.AverageBytesPerSecond;
             lock (_lock)
             {
                 _chunks.AddLast((now - dur, data));

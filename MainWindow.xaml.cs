@@ -394,6 +394,7 @@ public partial class MainWindow : Window
             // X tylko chowa okno – program zostaje w zasobniku, skrót dalej działa.
             e.Cancel = true;
             Hide();
+            MemoryTrim.Later(); // w zasobniku program oddaje pamięć po oknie
             if (!_settings.TrayHintShown)
             {
                 _settings.TrayHintShown = true;

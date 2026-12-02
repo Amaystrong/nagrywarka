@@ -1080,6 +1080,7 @@ public partial class EditorWindow : Window
                 await Task.Delay(500);
             }
         });
+        MemoryTrim.Later(3000); // podgląd filmu i rysunki zwalniają sporo pamięci
         base.OnClosed(e);
     }
 }

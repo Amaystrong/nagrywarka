@@ -62,6 +62,12 @@ public partial class App : Application
         };
         updateTimer.Start();
 
+        // w tle (bez otwartych okien) co kilka minut oddajemy systemowi niepotrzebną pamięć
+        MemoryTrim.Later(15000);
+        var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        trimTimer.Tick += (_, _) => MemoryTrim.Later(0);
+        trimTimer.Start();
+
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         var waiter = new Thread(() =>
         {
