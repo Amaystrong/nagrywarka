@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -95,6 +95,7 @@ public static class DarkWindow
             }
             catch { }
         };
+        WindowFit.Attach(window); // okno zawsze mieści się w monitorze (np. po przeniesieniu z 4K na Full HD)
         // zmaksymalizowane okno wystaje o grubość ramki – kompensujemy marginesem
         window.StateChanged += (_, _) =>
         {
