@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>Nagrywarka</AssemblyName>
     <RootNamespace>Nagrywarka</RootNamespace>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <ApplicationIcon>Assets\nagrywarka.ico</ApplicationIcon>
     <!-- Pozwala zbudować projekt także poza Windows (CI); uruchomić da się tylko na Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

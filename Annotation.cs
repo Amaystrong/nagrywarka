@@ -101,11 +101,10 @@ public sealed class Annotation
 
     /// <summary>
     /// Rysuje rysunek. map: punkt wideo → punkt docelowy; scale: ile docelowych pikseli na piksel wideo.
-    /// Pod spodem półprzezroczysty ciemny obrys, żeby był widoczny na każdym tle.
+    /// Sam kolor, bez ciemnego obrysu (od 1.6.1 – na życzenie).
     /// </summary>
     public void Draw(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight)
     {
-        var outline = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0));
         var fill = new SolidColorBrush(Color);
 
         if (Kind == AnnotationKind.Text)
@@ -115,7 +114,7 @@ public sealed class Annotation
         }
         if (Kind == AnnotationKind.Pen)
         {
-            DrawPen(dc, map, scale, videoHeight, outline, fill);
+            DrawPen(dc, map, scale, videoHeight, fill);
             return;
         }
 
@@ -127,20 +126,17 @@ public sealed class Annotation
         {
             var r = new Rect(a, b);
             double radius = Math.Min(th * 2.2, Math.Min(r.Width, r.Height) / 2);
-            dc.DrawRoundedRectangle(null, new Pen(outline, th + Math.Max(2, th * 0.6)) { LineJoin = PenLineJoin.Round }, r, radius, radius);
             dc.DrawRoundedRectangle(null, new Pen(fill, th) { LineJoin = PenLineJoin.Round }, r, radius, radius);
             return;
         }
 
         var geo = ArrowGeometry(a, b, th);
         if (geo == null) return;
-        dc.DrawGeometry(null, new Pen(outline, Math.Max(2, th * 0.6)) { LineJoin = PenLineJoin.Round }, geo.Value.Head);
-        dc.DrawLine(new Pen(outline, th + Math.Max(2, th * 0.6)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, a, geo.Value.LineEnd);
         dc.DrawLine(new Pen(fill, th) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, a, geo.Value.LineEnd);
         dc.DrawGeometry(fill, new Pen(fill, 1) { LineJoin = PenLineJoin.Round }, geo.Value.Head);
     }
 
-    /// <summary>Tekst: kolor z ciemnym obrysem (czytelny na każdym tle), opcjonalnie na zaokrąglonym ciemnym tle.</summary>
+    /// <summary>Tekst: sam kolor, opcjonalnie na zaokrąglonym ciemnym tle.</summary>
     private void DrawText(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight)
     {
         var ft = Formatted(videoHeight);
@@ -158,16 +154,13 @@ public sealed class Annotation
         var origin = map(new Point(P1.X + pad, P1.Y + pad));
         dc.PushTransform(new TranslateTransform(origin.X, origin.Y));
         dc.PushTransform(new ScaleTransform(scale, scale));
-        double stroke = Math.Max(1.5 / scale, TextSize * videoHeight * 0.14); // w jednostkach wideo (skalowane wyżej)
-        if (!TextBackground)
-            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), stroke) { LineJoin = PenLineJoin.Round }, geo);
         dc.DrawGeometry(new SolidColorBrush(Color), null, geo);
         dc.Pop();
         dc.Pop();
     }
 
-    /// <summary>Pędzel: wygładzona linia (krzywe przez środki odcinków), zaokrąglone końce i łączenia, ciemny obrys.</summary>
-    private void DrawPen(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight, Brush outline, Brush fill)
+    /// <summary>Pędzel: wygładzona linia (krzywe przez środki odcinków), zaokrąglone końce i łączenia.</summary>
+    private void DrawPen(DrawingContext dc, Func<Point, Point> map, double scale, double videoHeight, Brush fill)
     {
         if (Points.Count == 0) return;
         double th = Math.Max(scale < 1 ? 2.5 : 0, ThicknessPx(videoHeight) * scale);
@@ -190,7 +183,6 @@ public sealed class Annotation
         }
         geo.Freeze();
         Pen MakePen(Brush b, double w) => new(b, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-        dc.DrawGeometry(null, MakePen(outline, th + Math.Max(2, th * 0.6)), geo);
         dc.DrawGeometry(null, MakePen(fill, th), geo);
     }
 
