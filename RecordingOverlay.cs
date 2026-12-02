@@ -187,11 +187,12 @@ public sealed class RecordingToolbar : Window
         var dpi = VisualTreeHelper.GetDpi(this);
         int w = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
         int h = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
-        // Zawsze u góry, na środku obszaru roboczego monitora (bez paska zadań) – tam, gdzie był pasek „● Nagraj”.
-        // Pasek nie trafia do nagrania, więc może leżeć nawet na nagrywanym obszarze.
+        // Wyśrodkowany względem nagrywanego obszaru – tak samo jak pasek „● Nagraj” (nad obszarem / pod nim / w środku u góry),
+        // zawsze w obszarze roboczym monitora. Pasek nie trafia do nagrania, więc może leżeć nawet na nagrywanym obszarze.
         var m = _region.Monitor;
-        int x = m.WorkLeft + (m.WorkRight - m.WorkLeft - w) / 2;
-        int y = m.WorkTop + (int)Math.Round(16 * dpi.DpiScaleY);
+        var pos = RegionSelector.BarPosition(new Rect(_region.X, _region.Y, _region.Width, _region.Height), new Size(w, h),
+            new Rect(new Point(m.WorkLeft, m.WorkTop), new Point(m.WorkRight, m.WorkBottom)), Math.Round(12 * dpi.DpiScaleY));
+        int x = (int)pos.X, y = (int)pos.Y;
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 

@@ -15,8 +15,13 @@ public partial class App : Application
     private TrayIcon? _tray;
     private MainWindow? _main;
 
+    /// <summary>Tryb testowy (--test-…, --zrzut, --edytor): bez powtórki w tle i bez zmian skrótów.</summary>
+    public static bool TestMode { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        TestMode = e.Args.Any(a => (a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-powtorka", StringComparison.OrdinalIgnoreCase))
+            || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase));
         _mutex = new Mutex(true, MutexName, out _ownsMutex);
         if (!_ownsMutex)
         {
@@ -43,8 +48,10 @@ public partial class App : Application
 
         var settings = _main.Settings;
         _tray = new TrayIcon(onOpen: _main.ShowFromTray, onRecord: _main.StartRecordingFromAnywhere,
-            onCheckUpdates: () => _ = Updater.CheckAsync(settings, manual: true), onExit: ExitApp);
+            onCheckUpdates: () => _ = Updater.CheckAsync(settings, manual: true), onExit: ExitApp,
+            onReplay: () => _ = _main.SaveReplayAsync());
         _tray.SetHotkey(settings.HotkeyLabel);
+        _tray.SetReplay(_trayReplay);
 
         // Aktualizacje: po 20 s od startu, potem co 12 h.
         var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
@@ -104,6 +111,14 @@ public partial class App : Application
         if (msIdx >= 0 && msIdx + 2 < e.Args.Length)
         {
             _ = TestMouseDrawingAsync(e.Args[msIdx + 1], e.Args[msIdx + 2]);
+            return;
+        }
+
+        // --test-powtorka "folder" – powtórka: skrót, długość N s, zgranie dźwięku z obrazem, użycie CPU / dysku
+        var rpIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-powtorka", StringComparison.OrdinalIgnoreCase));
+        if (rpIdx >= 0 && rpIdx + 1 < e.Args.Length)
+        {
+            _ = TestReplayAsync(e.Args[rpIdx + 1]);
             return;
         }
 
@@ -407,9 +422,36 @@ public partial class App : Application
                 await Task.Delay(1200);
                 await DragTo(new Point(88, 84), new Point(88 + 2384, 84 + 1224));
                 await Task.Delay(400);
+                void BarLog(string what)
+                {
+                    if (RegionSelector.TestBar() is not { } t) { L($"pasek „Nagraj” ({what}): brak"); return; }
+                    double dc = (t.Bar.X + t.Bar.Width / 2) - (t.Sel.X + t.Sel.Width / 2);
+                    string where = t.Bar.Bottom <= t.Sel.Top ? "nad" : t.Bar.Top >= t.Sel.Bottom ? "pod" : "w środku";
+                    L($"pasek „Nagraj” ({what}): zaznaczenie {t.Sel.X:0},{t.Sel.Y:0} {t.Sel.Width:0}×{t.Sel.Height:0}, pasek {t.Bar.X:0},{t.Bar.Y:0} {t.Bar.Width:0}×{t.Bar.Height:0} – {where} zaznaczeniem, przesunięcie od środka {dc:0} px");
+                }
+                BarLog("duże zaznaczenie");
+                // mniejsze zaznaczenie w środku ekranu, potem przeciągnięcie go myszą do góry – pasek ma jechać razem z nim
+                RegionSelector.TestSetSelection(new Rect(500, 350, 400, 260));
+                await Task.Delay(300);
+                BarLog("małe zaznaczenie w środku");
+                if (RegionSelector.TestBar() is { } t0)
+                {
+                    var c = new Point(t0.Sel.X + t0.Sel.Width / 2, t0.Sel.Y + t0.Sel.Height / 2);
+                    await DragTo(c, new Point(c.X + 200, c.Y - (t0.Sel.Y + 10)));
+                    BarLog("po przesunięciu pod górną krawędź");
+                }
+                await DragTo(new Point(88, 84), new Point(88 + 2384, 84 + 1224)); // nowe zaznaczenie zastępuje (poza obecnym)
+                await Task.Delay(300);
                 await Key(0x0D); // Nagraj
                 L("nagranie: Enter – odliczanie");
-                await Task.Delay(2600 + 3000);
+                await Task.Delay(2600 + 1500);
+                var tb = Windows.OfType<RecordingToolbar>().FirstOrDefault();
+                if (tb != null)
+                {
+                    var tl = tb.PointToScreen(new Point(0, 0));
+                    L($"pasek nagrywania: {tl.X:0},{tl.Y:0} {tb.ActualWidth * (tb.PointToScreen(new Point(1, 0)).X - tl.X):0} px szer.; środek obszaru x={88 + 2384 / 2}");
+                }
+                await Task.Delay(1500);
                 _main.TestHotkey(); // stop
                 L("nagranie: stop");
                 for (int i = 0; i < 100 && ed == null; i++) { await Task.Delay(200); ed = Windows.OfType<EditorWindow>().FirstOrDefault(); }
@@ -549,6 +591,30 @@ public partial class App : Application
             double f0 = ed.TestEditorFontSize;
             await Click(ed.TestFontUpButton()); await Click(ed.TestFontUpButton()); await Click(ed.TestFontUpButton());
             L($"rozmiar w trakcie edycji: pole edycji {f0:0.0} → {ed.TestEditorFontSize:0.0} px, edycja trwa: {ed.TestTextEditorVisible}, rysunek pod spodem ukryty: {ed.TestEditingHidden}");
+
+            // 6i) suwak rozmiaru: klik w liczbę → okienko z suwakiem, przeciąganie zmienia tekst na żywo, Esc zamyka
+            await Click(ed.TestFontSizeBoxPoint());
+            L($"suwak: okienko otwarte po kliknięciu: {ed.TestFontPopupOpen}, rozmiar {ed.TestFontSizeText}");
+            if (ed.TestFontPopupOpen)
+            {
+                var from = ed.TestFontSliderPoint((int.Parse(ed.TestFontSizeText) - 8) / 192.0);
+                var to = ed.TestFontSliderPoint(0.6);
+                Mouse(from); await Task.Delay(100);
+                ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(60);
+                var seen = new List<string>();
+                for (int k = 1; k <= 20; k++)
+                {
+                    Mouse(new Point(from.X + (to.X - from.X) * k / 20, from.Y)); await Task.Delay(30);
+                    if (k % 5 == 0) seen.Add($"{ed.TestFontSizeText}/{ed.TestEditorFontSize:0}px");
+                }
+                ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(300);
+                L($"suwak w trakcie przeciągania (pkt/pole edycji): {string.Join(", ", seen)}; edycja trwa: {ed.TestTextEditorVisible}");
+                await Key(0x1B);
+                L($"po Esc: okienko otwarte: {ed.TestFontPopupOpen}, edycja tekstu trwa: {ed.TestTextEditorVisible}, rozmiar {ed.TestFontSizeText}");
+                await Click(ed.TestFontSizeBoxPoint());
+                await Click(ed.TestPreviewPoint(0.98, 0.02)); // klik obok zamyka okienko
+                L($"klik obok: okienko otwarte: {ed.TestFontPopupOpen}");
+            }
             await Key(0x0D);
             L($"po Enter: ostatni {ed.TestDescribe(^1)}");
 
@@ -581,6 +647,9 @@ public partial class App : Application
     public void ShowTrayHint(string text) => _tray?.ShowBalloon(text);
 
     public void UpdateTrayHotkey(string label) => _tray?.SetHotkey(label);
+
+    private string? _trayReplay;
+    public void UpdateTrayReplay(string? label) { _trayReplay = label; _tray?.SetReplay(label); }
 
     protected override void OnExit(ExitEventArgs e)
     {

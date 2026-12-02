@@ -12,11 +12,30 @@ public sealed class TrayIcon : IDisposable
     public void SetHotkey(string label)
     {
         _recordItem.Text = $"Nowe nagranie ({label})";
-        var tip = $"Nagrywarka – {label}";
-        _icon.Text = tip.Length > 63 ? tip[..63] : tip;
+        _hotkey = label;
+        UpdateTip();
     }
 
-    public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit)
+    private string _hotkey = "Ctrl+Shift+R";
+    private string? _replay;
+    private readonly Forms.ToolStripMenuItem _replayItem;
+
+    /// <summary>Powtórka aktywna (np. „Ctrl+Win+R (30 s)”) albo null = wyłączona.</summary>
+    public void SetReplay(string? label)
+    {
+        _replay = label;
+        _replayItem.Visible = label != null;
+        if (label != null) _replayItem.Text = $"Zapisz powtórkę – {label}";
+        UpdateTip();
+    }
+
+    private void UpdateTip()
+    {
+        var tip = $"Nagrywarka – {_hotkey}" + (_replay != null ? $"\nPowtórka aktywna: {_replay}" : "");
+        _icon.Text = tip.Length > 127 ? tip[..127] : tip;
+    }
+
+    public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit, Action? onReplay = null)
     {
         System.Drawing.Icon icon;
         try
@@ -37,6 +56,8 @@ public sealed class TrayIcon : IDisposable
             ShowImageMargin = false,
         };
         _recordItem = (Forms.ToolStripMenuItem)menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
+        _replayItem = (Forms.ToolStripMenuItem)menu.Items.Add("Zapisz powtórkę", null, (_, _) => onReplay?.Invoke());
+        _replayItem.Visible = false;
         menu.Items.Add("Otwórz Nagrywarkę", null, (_, _) => onOpen());
         menu.Items.Add("Sprawdź aktualizacje", null, (_, _) => onCheckUpdates());
         menu.Items.Add(new Forms.ToolStripSeparator());

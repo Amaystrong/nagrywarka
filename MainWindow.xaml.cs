@@ -23,7 +23,7 @@ public partial class MainWindow : Window
         WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current}"; // numer wersji w tytule
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         FillControls();
-        SourceInitialized += (_, _) => RegisterHotkey();
+        SourceInitialized += (_, _) => { RegisterHotkey(); if (!App.TestMode) { RegisterReplayHotkey(); _ = ApplyReplayAsync(); } else UpdateReplayTexts(); };
         Loaded += (_, _) => UpdateStatus();
     }
 
@@ -70,6 +70,135 @@ public partial class MainWindow : Window
         (Application.Current as App)?.UpdateTrayHotkey(k);
     }
 
+    // ---------- powtórka (ostatnie N sekund) ----------
+
+    private const int ReplayHotkeyId = 0x5254;
+    private ReplayBuffer? _replay;
+    private bool _replayHotkeyBusy;
+    private string? _replayHotkeyNote; // np. „Ctrl+Win+R był zajęty – użyto Ctrl+Win+S”
+    private bool _replaySaving;
+
+    internal ReplayBuffer? Replay => _replay;
+
+    private void RegisterReplayHotkey()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        _replayHotkeyBusy = !Native.RegisterHotKey(hwnd, ReplayHotkeyId, _settings.ReplayHotkeyModifiers | Native.MOD_NOREPEAT, _settings.ReplayHotkeyKey);
+        // domyślny Ctrl+Win+R zajęty (np. przez inny program) → zapasowy Ctrl+Win+S
+        if (_replayHotkeyBusy && _settings.ReplayHotkeyModifiers == (2 | 8) && _settings.ReplayHotkeyKey == 0x52
+            && Native.RegisterHotKey(hwnd, ReplayHotkeyId, 2 | 8 | Native.MOD_NOREPEAT, 0x53))
+        {
+            _replayHotkeyBusy = false;
+            _settings.ReplayHotkeyKey = 0x53;
+            _settings.Save();
+            _replayHotkeyNote = "Ctrl+Win+R był zajęty przez inny program – użyto Ctrl+Win+S.";
+            Log.Write("powtórka: Ctrl+Win+R zajęty → Ctrl+Win+S");
+        }
+        UpdateReplayTexts();
+    }
+
+    private bool TryChangeReplayHotkey(uint mods, uint vk)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Native.UnregisterHotKey(hwnd, ReplayHotkeyId);
+        if (Native.RegisterHotKey(hwnd, ReplayHotkeyId, mods | Native.MOD_NOREPEAT, vk))
+        {
+            _settings.ReplayHotkeyModifiers = mods;
+            _settings.ReplayHotkeyKey = vk;
+            _settings.Save();
+            _replayHotkeyBusy = false;
+            _replayHotkeyNote = null;
+            UpdateReplayTexts();
+            return true;
+        }
+        _replayHotkeyBusy = !Native.RegisterHotKey(hwnd, ReplayHotkeyId, _settings.ReplayHotkeyModifiers | Native.MOD_NOREPEAT, _settings.ReplayHotkeyKey);
+        UpdateReplayTexts();
+        return false;
+    }
+
+    private void ReplayHotkeyDefault_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryChangeReplayHotkey(2 | 8, 0x52) && !TryChangeReplayHotkey(2 | 8, 0x53))
+            _ = DarkDialog.ShowAsync(this, "Domyślne skróty Ctrl+Win+R i Ctrl+Win+S są zajęte przez inny program.", "Nagrywarka – skrót", DialogKind.Warning);
+        else if (_settings.ReplayHotkeyKey == 0x53)
+        {
+            _replayHotkeyNote = "Ctrl+Win+R jest zajęty przez inny program – użyto Ctrl+Win+S.";
+            UpdateReplayTexts();
+        }
+    }
+
+    private async void Replay_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUi || !IsInitialized) return;
+        int secs = Selected(ReplayLengthBox, 30);
+        bool on = ReplayBox.IsChecked == true;
+        bool changed = on != _settings.ReplayEnabled || secs != _settings.ReplaySeconds;
+        _settings.ReplayEnabled = on;
+        _settings.ReplaySeconds = secs;
+        _settings.Save();
+        if (changed) await ApplyReplayAsync();
+    }
+
+    /// <summary>Włącza / wyłącza / restartuje bufor wg ustawień (np. po zmianie długości albo dźwięku).</summary>
+    internal async Task ApplyReplayAsync()
+    {
+        if (_settings.ReplayEnabled)
+        {
+            if (_replay == null)
+            {
+                _replay = new ReplayBuffer(_settings);
+                _replay.StatusChanged += UpdateReplayTexts;
+            }
+            await _replay.StartAsync();
+        }
+        else if (_replay != null)
+        {
+            await _replay.StopAsync();
+        }
+        UpdateReplayTexts();
+    }
+
+    private void UpdateReplayTexts()
+    {
+        var k = _settings.ReplayHotkeyLabel;
+        if (!_capturingHotkey) ReplayHotkeyBox.Text = k;
+        bool active = _settings.ReplayEnabled && _replay?.Running == true;
+        string status = !_settings.ReplayEnabled ? "Wyłączona – nic nie jest nagrywane w tle."
+            : active ? $"Aktywna: {k} zapisuje ostatnie {_settings.ReplaySeconds} s i otwiera edytor."
+            : $"Powtórka: {_replay?.Status ?? "uruchamianie…"}";
+        if (_replayHotkeyBusy) status += $"\nSkrót {k} jest zajęty przez inny program – zmień go wyżej.";
+        else if (_replayHotkeyNote != null) status += "\n" + _replayHotkeyNote;
+        ReplayStatusText.Text = status;
+        (Application.Current as App)?.UpdateTrayReplay(active ? $"{k} ({_settings.ReplaySeconds} s)" : null);
+    }
+
+    /// <summary>Skrót powtórki: zapisuje ostatnie N s i otwiera edytor (albo od razu konwertuje). Bufor nagrywa dalej.</summary>
+    internal async Task SaveReplayAsync()
+    {
+        if (_replaySaving) return;
+        if (_replay == null || !_replay.Running)
+        {
+            Toast.Show(null, false, "Powtórka jest wyłączona", "Włącz ją w oknie Nagrywarki");
+            return;
+        }
+        _replaySaving = true;
+        try
+        {
+            int secs = _settings.ReplaySeconds;
+            var (file, session) = await _replay.SaveAsync(secs);
+            var editor = new EditorWindow(file, session, _settings);
+            editor.Show();
+            editor.Activate();
+            Toast.Show(editor, true, $"Zapisano ostatnie {secs} s", "Powtórka otwarta w edytorze");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("powtórka: błąd zapisu – " + ex);
+            Toast.Show(null, false, "Nie udało się zapisać powtórki", ex.Message.Split('\n')[0]);
+        }
+        finally { _replaySaving = false; }
+    }
+
     // ---------- zmiana skrótu ----------
 
     private bool _capturingHotkey;
@@ -77,13 +206,14 @@ public partial class MainWindow : Window
     private void HotkeyBox_GotFocus(object sender, RoutedEventArgs e)
     {
         _capturingHotkey = true;
-        HotkeyBox.Text = "Naciśnij nowy skrót…  (Esc = anuluj)";
+        ((TextBox)sender).Text = "Naciśnij nowy skrót…  (Esc = anuluj)";
     }
 
     private void HotkeyBox_LostFocus(object sender, RoutedEventArgs e)
     {
         _capturingHotkey = false;
         HotkeyBox.Text = _settings.HotkeyLabel;
+        ReplayHotkeyBox.Text = _settings.ReplayHotkeyLabel;
     }
 
     private void HotkeyBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -104,15 +234,20 @@ public partial class MainWindow : Window
         bool fkey = key >= System.Windows.Input.Key.F1 && key <= System.Windows.Input.Key.F24;
         if ((mods & (1 | 2 | 8)) == 0 && !fkey)
         {
-            HotkeyBox.Text = "Dodaj Ctrl, Alt lub Win (albo użyj F1–F24)…";
+            ((TextBox)sender).Text = "Dodaj Ctrl, Alt lub Win (albo użyj F1–F24)…";
             return;
         }
         uint vk = (uint)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
         var name = AppSettings.HotkeyName(mods, vk);
-        bool ok = TryChangeHotkey(mods, vk);
+        bool replay = sender == ReplayHotkeyBox;
+        bool clash = replay ? (mods == _settings.HotkeyModifiers && vk == _settings.HotkeyKey)
+                            : (mods == _settings.ReplayHotkeyModifiers && vk == _settings.ReplayHotkeyKey);
+        bool ok = !clash && (replay ? TryChangeReplayHotkey(mods, vk) : TryChangeHotkey(mods, vk));
         Keyboard_ClearFocus();
         if (!ok)
-            _ = DarkDialog.ShowAsync(this, $"Skrót {name} jest zajęty przez inny program albo system.\nZostaje {_settings.HotkeyLabel}.",
+            _ = DarkDialog.ShowAsync(this, clash
+                    ? $"Skrót {name} jest już użyty w Nagrywarce do {(replay ? "nagrywania" : "powtórki")}."
+                    : $"Skrót {name} jest zajęty przez inny program albo system.\nZostaje {(replay ? _settings.ReplayHotkeyLabel : _settings.HotkeyLabel)}.",
                 "Nagrywarka – skrót", DialogKind.Warning);
     }
 
@@ -134,6 +269,11 @@ public partial class MainWindow : Window
         {
             handled = true;
             OnHotkey();
+        }
+        else if (msg == Native.WM_HOTKEY && wParam.ToInt32() == ReplayHotkeyId)
+        {
+            handled = true;
+            _ = SaveReplayAsync();
         }
         return IntPtr.Zero;
     }
@@ -268,6 +408,9 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, HotkeyId);
+        Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, ReplayHotkeyId);
+        _replay?.Dispose(); // zatrzymuje FFmpeg i kasuje segmenty powtórki
+        _replay = null;
         base.OnClosed(e);
     }
 
@@ -479,6 +622,8 @@ public partial class MainWindow : Window
         ConvertNowBox.IsChecked = s.ConvertImmediately;
         AutoSaveBox.IsChecked = s.AutoSaveCopy;
         FolderBox.Text = s.AutoSaveFolder;
+        ReplayBox.IsChecked = s.ReplayEnabled;
+        Fill(ReplayLengthBox, new[] { ("15 sekund", 15), ("30 sekund", 30), ("1 minuta", 60), ("2 minuty", 120) }, s.ReplaySeconds);
         _loadingUi = false;
     }
 
@@ -492,8 +637,10 @@ public partial class MainWindow : Window
             s.StartWithWindows = autostart;
             Autostart.Apply(autostart);
         }
+        bool audioChanged = s.RecordSystemAudio != (SystemAudioBox.IsChecked == true) || s.RecordMicrophone != (MicBox.IsChecked == true);
         s.RecordSystemAudio = SystemAudioBox.IsChecked == true;
         s.RecordMicrophone = MicBox.IsChecked == true;
+        if (audioChanged && s.ReplayEnabled) _ = ApplyReplayAsync(); // powtórka nagrywa dźwięk wg tych samych ustawień
         s.ShowCursor = CursorBox.IsChecked == true;
         s.EffectCursor = FxCursorBox.IsChecked == true;
         s.EffectClicks = FxClicksBox.IsChecked == true;

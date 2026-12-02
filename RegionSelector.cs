@@ -17,6 +17,9 @@ namespace Nagrywarka;
 /// </summary>
 public static class RegionSelector
 {
+    /// <summary>Pozycja paska względem zaznaczenia (te same jednostki dla wszystkich prostokątów).</summary>
+    internal static Point BarPosition(Rect sel, Size bar, Rect work, double gap = 12) => OverlayWindow.BarPosition(sel, bar, work, gap);
+
     private static AppSettings? _settings;
     private static Action? _audioChanged;
 
@@ -58,6 +61,8 @@ public static class RegionSelector
     /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
     internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
     internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+    /// <summary>Do testów: (zaznaczenie, pasek) w pikselach ekranu.</summary>
+    internal static (Rect Sel, Rect Bar)? TestBar() => _active?.Select(w => w.TestBar()).FirstOrDefault(x => x != null);
     internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
 
     private static void ToggleAudio(bool microphone) =>
@@ -286,6 +291,13 @@ public static class RegionSelector
 
         internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
         internal void TestCancel() => Cancel();
+        internal (Rect Sel, Rect Bar)? TestBar()
+        {
+            if (_sel is not { } r || _bar.Visibility != Visibility.Visible) return null;
+            var a = _bar.PointToScreen(new Point(0, 0));
+            var b = _bar.PointToScreen(new Point(_bar.ActualWidth, _bar.ActualHeight));
+            return (new Rect(PointToScreen(r.TopLeft), PointToScreen(r.BottomRight)), new Rect(a, b));
+        }
 
         /// <summary>
         /// Test paska: dla każdego przełącznika sprawdza, czy punkt w jego środku trafia w przycisk (a nie w nakładkę pod spodem),
@@ -520,19 +532,42 @@ public static class RegionSelector
                 h.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
             }
 
-            // pasek „● Nagraj  ✕” zawsze u góry, na środku obszaru roboczego monitora (jak w Narzędziu Wycinanie);
-            // nie rusza się przy zmianie zaznaczenia. W tym samym miejscu pojawia się potem pasek nagrywania.
+            // pasek „● Nagraj  ✕” wyśrodkowany względem zaznaczenia: nad nim, a gdy brak miejsca – pod nim,
+            // a gdy i tam brak – w środku przy górnej krawędzi. Zawsze w obszarze roboczym monitora; jedzie razem z zaznaczeniem.
             _bar.Visibility = _mode == Mode.Drawing ? Visibility.Collapsed : Visibility.Visible;
             if (_bar.Visibility == Visibility.Visible)
             {
                 _bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 var dpi = VisualTreeHelper.GetDpi(this);
-                double workLeft = (_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX;
-                double workRight = (_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX;
-                double workTop = (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY;
-                Canvas.SetLeft(_bar, Math.Round((workLeft + workRight - _bar.DesiredSize.Width) / 2));
-                Canvas.SetTop(_bar, Math.Round(workTop + 16));
+                var work = new Rect(
+                    new Point((_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY),
+                    new Point((_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkBottom - _monitor.Top) / dpi.DpiScaleY));
+                var pos = BarPosition(r, _bar.DesiredSize, work);
+                Canvas.SetLeft(_bar, pos.X);
+                Canvas.SetTop(_bar, pos.Y);
+                // napis z rozmiarem nie może chować się pod paskiem
+                var bar = new Rect(pos, _bar.DesiredSize);
+                var label = new Rect(r.X, r.Y > 30 ? r.Y - 28 : r.Y + 6, 110, 24);
+                if (bar.IntersectsWith(label))
+                {
+                    label.Y = r.Y + 6; // do środka zaznaczenia
+                    if (bar.IntersectsWith(label)) label.Y = bar.Bottom + 4;
+                    Canvas.SetTop(_sizeLabel, label.Y);
+                }
             }
+        }
+
+        /// <summary>Pozycja paska (lewy górny róg) – wspólna z paskiem nagrywania (<see cref="RecordingToolbar"/>).</summary>
+        internal static Point BarPosition(Rect sel, Size bar, Rect work, double gap = 12)
+        {
+            double x = sel.X + (sel.Width - bar.Width) / 2;
+            x = Math.Clamp(x, work.Left + 8, Math.Max(work.Left + 8, work.Right - 8 - bar.Width));
+            double y;
+            if (sel.Top - gap - bar.Height >= work.Top + 4) y = sel.Top - gap - bar.Height;            // nad zaznaczeniem
+            else if (sel.Bottom + gap + bar.Height <= work.Bottom - 4) y = sel.Bottom + gap;         // pod nim
+            else y = Math.Max(work.Top + 4, sel.Top) + gap;                                          // w środku przy górnej krawędzi
+            y = Math.Clamp(y, work.Top + 4, Math.Max(work.Top + 4, work.Bottom - 4 - bar.Height));
+            return new Point(Math.Round(x), Math.Round(y));
         }
 
         private (int X, int Y, int W, int H) ToPixels(Rect r)

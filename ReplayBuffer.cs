@@ -1,0 +1,455 @@
+﻿using System.Diagnostics;
+using System.Globalization;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+
+namespace Nagrywarka;
+
+/// <summary>
+/// „Powtórka” – w tle cały czas nagrywa ostatnie N sekund ekranu (+ dźwięk), żeby jednym skrótem zapisać to,
+/// co właśnie się stało.
+///  - obraz: FFmpeg ddagrab (cały monitor) → enkoder sprzętowy → segmenty 2 s w pierścieniu na dysku (%TEMP%\Nagrywarka\powtorka),
+///  - dźwięk: WASAPI (system + mikrofon wg ustawień) do pierścieniowego bufora w pamięci, zsynchronizowanego zegarem z obrazem,
+///  - zapis: segmenty z ostatnich N s → sklejenie i dokładne przycięcie do N s, zmiksowanie dźwięku → plik MP4 do edytora.
+/// Nakładki Nagrywarki są wykluczone z przechwytywania (WDA_EXCLUDEFROMCAPTURE), więc nie trafiają do powtórki.
+/// </summary>
+public sealed class ReplayBuffer : IDisposable
+{
+    private const double SegmentSeconds = 2;
+    public static string Dir => Path.Combine(TempFiles.Root, "powtorka");
+
+    private readonly AppSettings _settings;
+    private readonly Stopwatch _clock = Stopwatch.StartNew(); // wspólny zegar obrazu i dźwięku
+    private Process? _ffmpeg;
+    private double _videoStart;          // czas zegara (s), gdy FFmpeg dostarczył pierwszą klatkę
+    private readonly List<AudioRing> _audio = new();
+    private bool _stopping;
+    private int _restarts;
+    private string _encoder = "";
+    private int _wrap;
+    private MonitorInfo? _monitor;
+
+    public bool Running => _ffmpeg is { HasExited: false };
+    public string Status { get; private set; } = "wyłączona";
+    public event Action? StatusChanged;
+
+    public ReplayBuffer(AppSettings settings)
+    {
+        _settings = settings;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+    }
+
+    // ---------- start / stop ----------
+
+    public async Task StartAsync()
+    {
+        _stopping = false;
+        await StopInternalAsync();
+        if (!FFmpeg.Available) { SetStatus("brak FFmpeg"); return; }
+        try
+        {
+            if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+        }
+        catch { }
+        Directory.CreateDirectory(Dir);
+
+        _monitor = MonitorUnderCursor();
+        var dxgi = ScreenRecorder.FindDxgiOutput(_monitor.Handle);
+        if (dxgi == null) { SetStatus("nie znaleziono monitora"); Log.Write("powtórka: brak wyjścia DXGI"); return; }
+        _wrap = (int)Math.Ceiling(Math.Clamp(_settings.ReplaySeconds, 5, 300) / SegmentSeconds) + 4; // długość + zapas
+
+        // kolejne enkodery: NVIDIA → AMD → Intel → procesor
+        foreach (var (name, args) in Strategies(dxgi.Value))
+        {
+            if (await TryStartAsync(args))
+            {
+                _encoder = name;
+                break;
+            }
+        }
+        if (!Running) { SetStatus("nie udało się uruchomić"); Log.Write("powtórka: żaden enkoder nie zadziałał"); return; }
+
+        // dźwięk do bufora w pamięci (system / mikrofon wg ustawień)
+        double keep = _settings.ReplaySeconds + 15;
+        if (_settings.RecordSystemAudio) TryAddAudio(() => AudioRing.SystemAudio(_clock, keep));
+        if (_settings.RecordMicrophone) TryAddAudio(() => AudioRing.Microphone(_clock, keep));
+
+        _restarts = 0;
+        SetStatus($"aktywna ({_settings.ReplaySeconds} s, {_encoder})");
+        Log.Write($"powtórka: start {_monitor.Width}x{_monitor.Height}, {_encoder}, pierścień {_wrap} × {SegmentSeconds} s, dźwięk {_audio.Count}");
+    }
+
+    private void TryAddAudio(Func<AudioRing> create)
+    {
+        try { var a = create(); a.Start(); _audio.Add(a); }
+        catch (Exception ex) { Log.Write("powtórka: dźwięk pominięty – " + ex.Message); }
+    }
+
+    private IEnumerable<(string Name, List<string> Args)> Strategies((int Adapter, int Output) dxgi)
+    {
+        var grab = $"ddagrab=output_idx={dxgi.Output}:framerate=30:draw_mouse=1";
+        List<string> Common(string filter, params string[] enc)
+        {
+            var a = new List<string>
+            {
+                "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+                "-init_hw_device", $"d3d11va=dda:{dxgi.Adapter}", "-filter_hw_device", "dda",
+                "-filter_complex", filter + "[v]", "-map", "[v]",
+            };
+            a.AddRange(enc);
+            a.AddRange(new[]
+            {
+                "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
+                "-f", "segment", "-segment_time", SegmentSeconds.ToString(CultureInfo.InvariantCulture),
+                "-segment_wrap", _wrap.ToString(), "-reset_timestamps", "1",
+                "-segment_list", Path.Combine(Dir, "lista.csv"), "-segment_list_type", "csv",
+                "-segment_format", "mpegts", Path.Combine(Dir, "seg_%03d.ts"),
+            });
+            return a;
+        }
+        // jakość: CQ 23 z limitem ~20 Mb/s – dla nagrań ekranu zwykle 2–8 Mb/s
+        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M"));
+        yield return ("AMD", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-b:v", "12M", "-maxrate", "20M", "-pix_fmt", "nv12"));
+        yield return ("Intel", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "25", "-pix_fmt", "nv12"));
+        yield return ("CPU", Common(grab + ",hwdownload,format=bgra", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p"));
+    }
+
+    private async Task<bool> TryStartAsync(List<string> args)
+    {
+        foreach (var f in Directory.GetFiles(Dir)) { try { File.Delete(f); } catch { } }
+        var p = new Process { StartInfo = FFmpeg.StartInfo(FFmpeg.FfmpegPath!, args, redirectStdin: true), EnableRaisingEvents = true };
+        var first = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var errors = new List<string>();
+        p.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data != null && e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var n) && n > 0 && !first.Task.IsCompleted)
+            {
+                // pierwsza klatka ≈ chwila startu strumienia (ze zgłoszeniem co ~0,5 s – odejmujemy czas tych klatek)
+                _videoStart = _clock.Elapsed.TotalSeconds - n / 30.0;
+                first.TrySetResult(true);
+            }
+        };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.Add(e.Data); };
+        p.Exited += (_, _) => { first.TrySetResult(false); OnFfmpegExited(p); };
+        try { p.Start(); } catch (Exception ex) { Log.Write("powtórka: " + ex.Message); return false; }
+        KillOnExitJob.Add(p); // FFmpeg nie zostanie w tle, nawet gdy Nagrywarka padnie
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        _ffmpeg = p;
+        var done = await Task.WhenAny(first.Task, Task.Delay(8000));
+        if (done == first.Task && first.Task.Result && !p.HasExited) return true;
+        _ffmpeg = null;
+        try { if (!p.HasExited) p.Kill(true); } catch { }
+        lock (errors) Log.Write("powtórka: enkoder nie działa – " + string.Join(" | ", errors.TakeLast(2)));
+        return false;
+    }
+
+    /// <summary>FFmpeg padł (np. zmiana trybu ekranu) – uruchom ponownie (z przerwą, maks. kilka razy pod rząd).</summary>
+    private void OnFfmpegExited(Process p)
+    {
+        if (_stopping || p != _ffmpeg) return;
+        _ffmpeg = null;
+        SetStatus("wznawianie…");
+        if (++_restarts > 5) { SetStatus("zatrzymana (błąd)"); Log.Write("powtórka: za dużo restartów"); return; }
+        Log.Write("powtórka: FFmpeg zakończył się – restart");
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(async () =>
+        {
+            await Task.Delay(3000);
+            if (!_stopping) await StartAsync();
+        });
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _displayDebounce;
+
+    /// <summary>Zmiana rozdzielczości / podłączenie albo odłączenie monitora → bufor od nowa.</summary>
+    private void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        if (_stopping || _ffmpeg == null) return;
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            _displayDebounce?.Stop();
+            _displayDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _displayDebounce.Tick += async (_, _) => { _displayDebounce!.Stop(); Log.Write("powtórka: zmiana ekranu – restart"); if (!_stopping) await StartAsync(); };
+            _displayDebounce.Start();
+        });
+    }
+
+    public async Task StopAsync()
+    {
+        _stopping = true;
+        await StopInternalAsync();
+        try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { }
+        SetStatus("wyłączona");
+    }
+
+    private async Task StopInternalAsync()
+    {
+        var p = _ffmpeg;
+        _ffmpeg = null;
+        if (p != null)
+        {
+            try
+            {
+                await p.StandardInput.WriteAsync("q");
+                await p.StandardInput.FlushAsync();
+                if (!await Task.Run(() => p.WaitForExit(3000))) p.Kill(true);
+            }
+            catch { try { p.Kill(true); } catch { } }
+            p.Dispose();
+        }
+        foreach (var a in _audio) a.Dispose();
+        _audio.Clear();
+    }
+
+    private void SetStatus(string s)
+    {
+        Status = s;
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusChanged?.Invoke());
+    }
+
+    private static MonitorInfo MonitorUnderCursor()
+    {
+        var all = MonitorInfo.GetAll();
+        var p = System.Windows.Forms.Cursor.Position;
+        return all.FirstOrDefault(m => p.X >= m.Left && p.X < m.Right && p.Y >= m.Top && p.Y < m.Bottom) ?? all.First();
+    }
+
+    // ---------- zapis ostatnich N sekund ----------
+
+    /// <summary>Zapisuje ostatnie <paramref name="seconds"/> s do nowej sesji. Zwraca (plik, sesja). Bufor nagrywa dalej.</summary>
+    public async Task<(string File, string Session)> SaveAsync(double seconds)
+    {
+        if (!Running) throw new InvalidOperationException("Powtórka nie jest włączona.");
+        double nowStream = _clock.Elapsed.TotalSeconds - _videoStart;
+
+        // zakończone segmenty z listy + bieżący (częściowo zapisany – też da się go odczytać)
+        var entries = new List<(string File, double Start, double End)>();
+        var listPath = Path.Combine(Dir, "lista.csv");
+        string[] lines;
+        try
+        {
+            using var fs = new FileStream(listPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs);
+            lines = sr.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        }
+        catch { lines = Array.Empty<string>(); }
+        foreach (var line in lines)
+        {
+            var parts = line.Trim().Split(',');
+            if (parts.Length >= 3 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var s)
+                && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var e))
+                entries.Add((Path.Combine(Dir, parts[0]), s, e));
+        }
+        // nazwy w pierścieniu się powtarzają – zostaje tylko najnowsze wystąpienie każdego pliku
+        entries = entries.GroupBy(x => x.File).Select(g => g.Last()).OrderBy(x => x.Start).ToList();
+        double lastEnd = entries.Count > 0 ? entries[^1].End : 0;
+        int lastIdx = entries.Count > 0 ? int.Parse(Path.GetFileNameWithoutExtension(entries[^1].File)[4..]) : -1;
+        var current = Path.Combine(Dir, $"seg_{(lastIdx + 1) % _wrap:000}.ts");
+        if (File.Exists(current) && new FileInfo(current).Length > 0)
+            entries.Add((current, lastEnd, nowStream));
+
+        double from = nowStream - seconds;
+        var use = entries.Where(x => x.End > from && File.Exists(x.File)).ToList();
+        if (use.Count == 0) throw new InvalidOperationException("Bufor powtórki jest jeszcze pusty – spróbuj za chwilę.");
+
+        var session = TempFiles.NewSession();
+        // kopie segmentów (pierścień nadpisuje pliki w trakcie)
+        var copies = new List<string>();
+        for (int i = 0; i < use.Count; i++)
+        {
+            var dst = Path.Combine(session, $"p{i:000}.ts");
+            using (var src = new FileStream(use[i].File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var outF = File.Create(dst))
+                await src.CopyToAsync(outF);
+            copies.Add(dst);
+        }
+        var concat = Path.Combine(session, "lista.txt");
+        await File.WriteAllLinesAsync(concat, copies.Select(c => $"file '{c.Replace("\\", "/").Replace("'", "'\\''")}'"));
+
+        // faktyczny koniec obrazu = początek pierwszego segmentu + długość sklejenia (ostatni segment bywa krótszy)
+        double s0 = use[0].Start;
+        double joined;
+        try { joined = await FFmpeg.GetDurationAsync(copies[^1]) + (use[^1].Start - s0); }
+        catch { joined = nowStream - s0; }
+        double end = s0 + joined;
+        double start = Math.Max(s0, end - seconds);
+        double len = end - start;
+
+        // dźwięk dokładnie z tego samego przedziału (zegar wspólny z obrazem)
+        var wavs = new List<string>();
+        for (int i = 0; i < _audio.Count; i++)
+        {
+            var w = Path.Combine(session, $"dzwiek{i}.wav");
+            if (_audio[i].Export(w, _videoStart + start, _videoStart + end)) wavs.Add(w);
+        }
+
+        var output = Path.Combine(session, "nagranie.mp4");
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-ss", FFmpeg.Inv(start - s0, "0.000"), "-t", FFmpeg.Inv(len, "0.000"), "-i", concat };
+        foreach (var w in wavs) args.AddRange(new[] { "-i", w });
+        args.AddRange(new[] { "-map", "0:v:0" });
+        if (wavs.Count == 1) args.AddRange(new[] { "-map", "1:a:0" });
+        else if (wavs.Count > 1)
+        {
+            var ins = string.Concat(Enumerable.Range(1, wavs.Count).Select(i => $"[{i}:a]"));
+            args.AddRange(new[] { "-filter_complex", $"{ins}amix=inputs={wavs.Count}:duration=longest:normalize=0[a]", "-map", "[a]" });
+        }
+        // dokładne cięcie = ponowne kodowanie (krótkie – kilka sekund na NVENC)
+        args.AddRange(_encoder switch
+        {
+            "NVENC" => new[] { "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0" },
+            "AMD" => new[] { "-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19", "-pix_fmt", "nv12" },
+            "Intel" => new[] { "-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12" },
+            _ => new[] { "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p" },
+        });
+        if (wavs.Count > 0) args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k" });
+        args.AddRange(new[] { "-t", FFmpeg.Inv(len, "0.000"), "-movflags", "+faststart", output });
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);
+        foreach (var c in copies) { try { File.Delete(c); } catch { } }
+        if (r.ExitCode != 0 || !File.Exists(output))
+            throw new InvalidOperationException("Nie udało się zapisać powtórki.\n" + r.StdErr.Trim());
+        Log.Write($"powtórka: zapisano {len:0.00} s ({use.Count} segm., dźwięk {wavs.Count}) → {output}");
+        return (output, session);
+    }
+
+    public void Dispose()
+    {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        _stopping = true;
+        try { _ffmpeg?.Kill(true); } catch { }
+        foreach (var a in _audio) a.Dispose();
+        try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { }
+    }
+}
+
+/// <summary>Obiekt zadania Windows: procesy w nim giną razem z Nagrywarką (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).</summary>
+internal static class KillOnExitJob
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ExtendedLimits
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; // IO_COUNTERS
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    private static readonly Lazy<IntPtr> Job = new(() =>
+    {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        var info = new ExtendedLimits { LimitFlags = 0x2000 /* KILL_ON_JOB_CLOSE */ };
+        SetInformationJobObject(job, 9 /* ExtendedLimitInformation */, ref info, System.Runtime.InteropServices.Marshal.SizeOf<ExtendedLimits>());
+        return job;
+    });
+
+    public static void Add(Process p)
+    {
+        try { AssignProcessToJobObject(Job.Value, p.Handle); } catch { }
+    }
+}
+
+/// <summary>
+/// Dźwięk WASAPI w pierścieniowym buforze w pamięci: kawałki ze znacznikiem czasu wspólnego zegara.
+/// Loopback dostaje w tle odtwarzaną ciszę, żeby strumień był ciągły (jak w AudioRecorder).
+/// </summary>
+internal sealed class AudioRing : IDisposable
+{
+    private readonly IWaveIn _capture;
+    private readonly Stopwatch _clock;
+    private readonly double _keep;
+    private readonly LinkedList<(double Start, byte[] Data)> _chunks = new();
+    private readonly object _lock = new();
+    private WasapiOut? _silence;
+    public WaveFormat Format => _capture.WaveFormat;
+
+    private AudioRing(IWaveIn capture, Stopwatch clock, double keepSeconds)
+    {
+        _capture = capture;
+        _clock = clock;
+        _keep = keepSeconds;
+        _capture.DataAvailable += (_, e) =>
+        {
+            if (e.BytesRecorded <= 0) return;
+            double now = _clock.Elapsed.TotalSeconds;
+            double dur = e.BytesRecorded / (double)Format.AverageBytesPerSecond;
+            var data = new byte[e.BytesRecorded];
+            Buffer.BlockCopy(e.Buffer, 0, data, 0, e.BytesRecorded);
+            lock (_lock)
+            {
+                _chunks.AddLast((now - dur, data));
+                while (_chunks.First != null && _chunks.First.Value.Start < now - _keep) _chunks.RemoveFirst();
+            }
+        };
+    }
+
+    public static AudioRing SystemAudio(Stopwatch clock, double keep)
+    {
+        var device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var ring = new AudioRing(new WasapiLoopbackCapture(device), clock, keep);
+        try
+        {
+            ring._silence = new WasapiOut(device, AudioClientShareMode.Shared, false, 100);
+            ring._silence.Init(new SilenceProvider(device.AudioClient.MixFormat));
+        }
+        catch { ring._silence?.Dispose(); ring._silence = null; }
+        return ring;
+    }
+
+    public static AudioRing Microphone(Stopwatch clock, double keep)
+    {
+        var device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+        return new AudioRing(new WasapiCapture(device), clock, keep);
+    }
+
+    public void Start()
+    {
+        _silence?.Play();
+        _capture.StartRecording();
+    }
+
+    /// <summary>Zapisuje do WAV dźwięk z przedziału zegara [t0, t1]; brakujące fragmenty wypełnia ciszą.</summary>
+    public bool Export(string path, double t0, double t1)
+    {
+        var fmt = Format;
+        int block = fmt.BlockAlign;
+        long total = (long)Math.Round((t1 - t0) * fmt.AverageBytesPerSecond / block) * block;
+        if (total <= 0) return false;
+        var buf = new byte[total];
+        bool any = false;
+        lock (_lock)
+        {
+            foreach (var (start, data) in _chunks)
+            {
+                long offset = (long)Math.Round((start - t0) * fmt.AverageBytesPerSecond / block) * block;
+                long srcFrom = Math.Max(0, -offset);
+                long dstFrom = Math.Max(0, offset);
+                long n = Math.Min(data.Length - srcFrom, total - dstFrom);
+                if (n <= 0) continue;
+                Buffer.BlockCopy(data, (int)srcFrom, buf, (int)dstFrom, (int)n);
+                any = true;
+            }
+        }
+        if (!any) return false;
+        using var w = new WaveFileWriter(path, fmt);
+        w.Write(buf, 0, buf.Length);
+        return true;
+    }
+
+    public void Dispose()
+    {
+        try { _capture.StopRecording(); } catch { }
+        try { _capture.Dispose(); } catch { }
+        try { _silence?.Stop(); _silence?.Dispose(); } catch { }
+    }
+}

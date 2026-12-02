@@ -250,7 +250,7 @@ public sealed class ScreenRecorder : IDisposable
     }
 
     /// <summary>Szuka wyjścia DXGI (karta, numer wyjścia) dla danego monitora – potrzebne dla ddagrab.</summary>
-    private static (int Adapter, int Output)? FindDxgiOutput(IntPtr hmonitor)
+    internal static (int Adapter, int Output)? FindDxgiOutput(IntPtr hmonitor)
     {
         try
         {

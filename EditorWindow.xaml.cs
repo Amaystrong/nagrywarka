@@ -241,8 +241,6 @@ public partial class EditorWindow : Window
         _toolText.Click += (_, _) => SetTool(AnnotationKind.Text);
         _toolPen = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolPen.Click += (_, _) => SetTool(AnnotationKind.Pen);
-        // podpisy przy ikonach – od razu widać, które narzędzie rysuje
-        _toolSelect.Label = "Zaznacz"; _toolPen.Label = "Pędzel"; _toolArrow.Label = "Strzałka"; _toolBox.Label = "Ramka"; _toolText.Label = "Tekst";
         DrawToolbar.Children.Add(_toolSelect);
         DrawToolbar.Children.Add(_toolPen);
         DrawToolbar.Children.Add(_toolArrow);
@@ -279,17 +277,13 @@ public partial class EditorWindow : Window
         };
         DrawToolbar.Children.Add(_fontBox);
 
-        // rozmiar czcionki: liczba w punktach względem filmu 1080p (8–200), strzałki ▲▼, kółko myszy, wpisanie + Enter
+        // rozmiar czcionki: liczba w punktach względem filmu 1080p (8–200); kliknięcie = suwak w okienku, kółko myszy, strzałki ▲▼
         _fontSizeBox = new TextBox { Width = 46, Height = 32, Margin = new Thickness(8, 0, 0, 0), Text = "70", VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center, ToolTip = "Rozmiar czcionki (pkt przy filmie 1080p, 8–200). Kółko myszy / strzałki zmieniają." };
-        _fontSizeBox.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter) { CommitFontSize(); Focus(); e.Handled = true; }
-            else if (e.Key == Key.Up) { StepFontSize(+2); e.Handled = true; }
-            else if (e.Key == Key.Down) { StepFontSize(-2); e.Handled = true; }
-        };
-        _fontSizeBox.LostKeyboardFocus += (_, _) => CommitFontSize();
+            HorizontalContentAlignment = HorizontalAlignment.Center, IsReadOnly = true, IsReadOnlyCaretVisible = false, Focusable = false, Cursor = Cursors.Hand,
+            ToolTip = "Rozmiar czcionki (pkt przy filmie 1080p, 8–200). Kliknij – suwak; kółko myszy też zmienia." };
+        _fontSizeBox.PreviewMouseLeftButtonDown += (_, e) => { ToggleFontPopup(); e.Handled = true; };
         _fontSizeBox.PreviewMouseWheel += (_, e) => { StepFontSize(e.Delta > 0 ? +2 : -2); e.Handled = true; };
+        BuildFontPopup();
         var up = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Większa czcionka" };
         var down = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Mniejsza czcionka", Margin = new Thickness(0, 2, 0, 0) };
         _fontUp = up;
@@ -338,15 +332,102 @@ public partial class EditorWindow : Window
     }
 
     /// <summary>Rozmiar w pkt (film 1080p) → TextSize jako część wysokości filmu; działa na nowy i zaznaczony tekst.</summary>
-    private void CommitFontSize()
+    /// <param name="undo">false = bez nowego kroku cofania (kolejne ruchy tego samego suwaka).</param>
+    private void CommitFontSize(bool undo = true)
     {
         if (_fontSizeBox == null) return;
         int pt = Math.Clamp(int.TryParse(_fontSizeBox.Text, out var v) ? v : 70, 8, 200);
         _fontSizeBox.Text = pt.ToString();
+        if (_fontSlider != null && (int)Math.Round(_fontSlider.Value) != pt) { _syncingSlider = true; _fontSlider.Value = pt; _syncingSlider = false; }
+        if (_fontPopupValue != null) _fontPopupValue.Text = $"{pt} pkt";
         double z = pt / 1080.0;
         Annotations.CurrentTextSize = z;
-        if (Annotations.Selected is { Kind: AnnotationKind.Text } s && Math.Abs(s.TextSize - z) > 0.00001) { PushUndo(); s.TextSize = z; AnnotationsChanged(); }
+        if ((_editing ?? Annotations.Selected) is { Kind: AnnotationKind.Text } s && Math.Abs(s.TextSize - z) > 0.00001)
+        {
+            if (undo) PushUndo();
+            s.TextSize = z;
+            AnnotationsChanged();
+        }
     }
+
+    // ---------- okienko z suwakiem rozmiaru czcionki ----------
+
+    private System.Windows.Controls.Primitives.Popup? _fontPopup;
+    private Slider? _fontSlider;
+    private TextBlock? _fontPopupValue;
+    private bool _syncingSlider;
+    private bool _fontUndoPushed; // jeden krok cofania na jedno otwarcie suwaka
+    private long _fontPopupClosedAt;
+
+    private void BuildFontPopup()
+    {
+        var res = Application.Current.Resources;
+        _fontSlider = new Slider
+        {
+            Minimum = 8, Maximum = 200, Value = 70, Width = 240, SmallChange = 1, LargeChange = 10,
+            IsSnapToTickEnabled = true, TickFrequency = 1, Focusable = false, VerticalAlignment = VerticalAlignment.Center,
+            IsMoveToPointEnabled = true,
+        };
+        _fontPopupValue = new TextBlock
+        {
+            Text = "70 pkt", Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)res["TextBrush"], FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0),
+        };
+        _fontSlider.ValueChanged += (_, e) =>
+        {
+            if (_syncingSlider || _fontSizeBox == null) return;
+            _fontSizeBox.Text = ((int)Math.Round(e.NewValue)).ToString();
+            CommitFontSize(undo: !_fontUndoPushed); // tekst zmienia się na żywo
+            if (Annotations.Selected is { Kind: AnnotationKind.Text } || _editing != null) _fontUndoPushed = true;
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new TextBlock { Text = "8", Foreground = (Brush)res["DimTextBrush"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 11 });
+        row.Children.Add(_fontSlider);
+        row.Children.Add(new TextBlock { Text = "200", Foreground = (Brush)res["DimTextBrush"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), FontSize = 11 });
+        row.Children.Add(_fontPopupValue);
+        var panel = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x23, 0x24, 0x2B)),
+            BorderBrush = (Brush)res["BorderBrush"], BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 10, 14, 10), Child = row,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.5 },
+        };
+        panel.PreviewMouseWheel += (_, e) => { StepFontSize(e.Delta > 0 ? +2 : -2); e.Handled = true; };
+        _fontPopup = new System.Windows.Controls.Primitives.Popup
+        {
+            Child = panel, PlacementTarget = _fontSizeBox, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            VerticalOffset = 6, HorizontalOffset = -40, StaysOpen = false, AllowsTransparency = true,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
+        };
+        _fontPopup.Closed += (_, _) => { _fontUndoPushed = false; _fontPopupClosedAt = Environment.TickCount64; };
+        // Esc zamyka okienko (zanim edytor potraktuje Esc po swojemu)
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _fontPopup.IsOpen) { _fontPopup.IsOpen = false; e.Handled = true; }
+        };
+    }
+
+    private void ToggleFontPopup()
+    {
+        if (_fontPopup == null || _fontSlider == null || _fontSizeBox == null) return;
+        if (_fontPopup.IsOpen) { _fontPopup.IsOpen = false; return; }
+        if (Environment.TickCount64 - _fontPopupClosedAt < 250) return; // to kliknięcie właśnie zamknęło okienko
+        _syncingSlider = true;
+        _fontSlider.Value = Math.Clamp(int.TryParse(_fontSizeBox.Text, out var v) ? v : 70, 8, 200);
+        _syncingSlider = false;
+        _fontPopupValue!.Text = $"{(int)_fontSlider.Value} pkt";
+        _fontUndoPushed = false;
+        _fontPopup.IsOpen = true;
+    }
+
+    internal bool TestFontPopupOpen => _fontPopup?.IsOpen == true;
+    internal Point TestFontSizeBoxPoint() => _fontSizeBox!.PointToScreen(new Point(_fontSizeBox.ActualWidth / 2, _fontSizeBox.ActualHeight / 2));
+    internal Point TestFontSliderPoint(double frac)
+    {
+        var s = _fontSlider!;
+        return s.PointToScreen(new Point(6 + (s.ActualWidth - 12) * frac, s.ActualHeight / 2));
+    }
+    internal string TestFontSizeText => _fontSizeBox!.Text;
 
     private void UpdateBgToggle() =>
         _bgToggle?.Set("", Annotations.CurrentTextBackground, $"Ciemne tło pod tekstem: {(Annotations.CurrentTextBackground ? "wł." : "wył.")}");
@@ -552,11 +633,11 @@ public partial class EditorWindow : Window
     private void SetTool(AnnotationKind? tool)
     {
         Annotations.Tool = tool;
-        _toolSelect?.Set("\uE8B0", tool == null, "Kursor – zaznaczanie i przesuwanie rysunków  (V)");
-        _toolArrow?.Set("\uE72A", tool == AnnotationKind.Arrow, "Strzałka – przeciągnij na podglądzie  (A)");
-        _toolBox?.Set("\uE739", tool == AnnotationKind.Box, "Ramka – przeciągnij na podglądzie  (R)");
-        _toolText?.Set("\uE8D2", tool == AnnotationKind.Text, "Tekst – kliknij na podglądzie i pisz  (T)");
-        _toolPen?.Set("", tool == AnnotationKind.Pen, "Pędzel – rysuj odręcznie, przytrzymując lewy przycisk  (P)");
+        _toolSelect?.Set("\uE8B0", tool == null, "Zaznacz (V) – wybieranie i przesuwanie rysunków");
+        _toolArrow?.Set("\uE72A", tool == AnnotationKind.Arrow, "Strzałka (A) – przeciągnij na podglądzie");
+        _toolBox?.Set("\uE739", tool == AnnotationKind.Box, "Ramka (R) – przeciągnij na podglądzie");
+        _toolText?.Set("\uE8D2", tool == AnnotationKind.Text, "Tekst (T) – kliknij na podglądzie i pisz");
+        _toolPen?.Set("", tool == AnnotationKind.Pen, "Pędzel (P) – rysuj odręcznie, przytrzymując lewy przycisk");
         if (tool != null) PausePlayback();
     }
     private void SetColor(Color color)

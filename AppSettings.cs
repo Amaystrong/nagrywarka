@@ -34,6 +34,13 @@ public sealed class AppSettings
 
     public string HotkeyLabel => HotkeyName(HotkeyModifiers, HotkeyKey);
 
+    // Powtórka – ciągłe nagrywanie w tle ostatnich N sekund, zapis skrótem (domyślnie Ctrl+Win+R).
+    public bool ReplayEnabled { get; set; } = true;
+    public int ReplaySeconds { get; set; } = 30;
+    public uint ReplayHotkeyModifiers { get; set; } = 2 | 8;
+    public uint ReplayHotkeyKey { get; set; } = 0x52;
+    public string ReplayHotkeyLabel => HotkeyName(ReplayHotkeyModifiers, ReplayHotkeyKey);
+
     /// <summary>Np. „Ctrl+Shift+R”.</summary>
     public static string HotkeyName(uint mods, uint vk)
     {

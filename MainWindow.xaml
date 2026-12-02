@@ -43,6 +43,27 @@
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
+                            <TextBlock Text="POWTÓRKA – ZAPISZ TO, CO SIĘ WŁAŚNIE STAŁO" Style="{StaticResource SectionHeader}"/>
+                            <CheckBox x:Name="ReplayBox" Click="Replay_Changed" Content="Nagrywaj w tle ostatnie sekundy całego ekranu"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="Długość powtórki" Width="150" Style="{StaticResource Label}"/>
+                                <ComboBox x:Name="ReplayLengthBox" SelectionChanged="Replay_Changed"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="Skrót zapisu" Width="150" Style="{StaticResource Label}"/>
+                                <Button DockPanel.Dock="Right" Content="Domyślny" Margin="8,0,0,0" Padding="12,5" Click="ReplayHotkeyDefault_Click"
+                                        ToolTip="Przywróć Ctrl+Win+R"/>
+                                <TextBox x:Name="ReplayHotkeyBox" IsReadOnly="True" Cursor="Hand" VerticalContentAlignment="Center" Height="32"
+                                         IsReadOnlyCaretVisible="False" GotKeyboardFocus="HotkeyBox_GotFocus" LostKeyboardFocus="HotkeyBox_LostFocus"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"
+                                         ToolTip="Kliknij i naciśnij nową kombinację (z Ctrl / Alt / Win albo F1–F24). Esc = anuluj."/>
+                            </DockPanel>
+                            <TextBlock x:Name="ReplayStatusText" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
                             <TextBlock Text="NAGRYWANIE – USTAWIENIA DOMYŚLNE" Style="{StaticResource SectionHeader}"/>
                             <TextBlock Text="Na pasku „Nagraj” możesz je zmienić tylko dla jednego nagrania." FontSize="12" Margin="0,-4,0,6" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
                             <CheckBox x:Name="AutostartBox" Click="Setting_Changed" Content="Uruchamiaj z Windows w tle (skrót działa zawsze)"/>
