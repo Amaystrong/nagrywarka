@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace Nagrywarka;
 
@@ -17,7 +17,8 @@ public static class MemoryTrim
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            EmptyWorkingSet(System.Diagnostics.Process.GetCurrentProcess().Handle);
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            EmptyWorkingSet(self.Handle);
         }
         catch { }
     }

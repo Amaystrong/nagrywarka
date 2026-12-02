@@ -8,9 +8,11 @@ Set-Location $here
 if (-not $Version) {
     $Version = ([xml](Get-Content (Join-Path $here 'Nagrywarka.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Zła wersja: '$Version' (oczekiwano np. 1.2.0)" }
 Write-Host "Wersja: $Version"
 
-if (-not (Test-Path 'ffmpeg\ffmpeg.exe')) { & (Join-Path $here 'pobierz-ffmpeg.ps1') }
+# FFmpeg w wersji shared (ffmpeg.exe + biblioteki .dll); stary statyczny zestaw bez .dll → pobierz od nowa
+if (-not (Test-Path 'ffmpeg\ffmpeg.exe') -or -not (Test-Path 'ffmpeg\avcodec-*.dll')) { & (Join-Path $here 'pobierz-ffmpeg.ps1') }
 
 $out = Join-Path $here 'publish-installer'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }

@@ -103,10 +103,20 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                return (JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings()).Sanitized();
         }
         catch { }
         return new AppSettings();
+    }
+
+    /// <summary>Ręcznie poprawiony settings.json z bzdurnymi wartościami nie może wywrócić konwersji (dzielenie przez 0, atempo).</summary>
+    private AppSettings Sanitized()
+    {
+        if (double.IsNaN(Speed) || Speed < 1 || Speed > 3) Speed = 1.0;
+        if (Fps != "auto" && !(double.TryParse(Fps, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f) && f >= 1 && f <= 240)) Fps = "auto";
+        if (RecordFps is not (30 or 60)) RecordFps = 30;
+        if (ReplaySeconds is < 5 or > 300) ReplaySeconds = 30;
+        return this;
     }
 
     public void Save()

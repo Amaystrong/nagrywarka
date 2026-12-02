@@ -132,7 +132,7 @@ public partial class App
             await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-v", "error", "-i", file,
                 "-vf", $"crop=40:40:{cx - 20}:{cy - 20},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file='{yFile.Replace(":", "\\:")}'", "-an", "-f", "null", "-" });
             await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-v", "error", "-i", file, "-vn",
-                "-af", $"aresample=48000,asetnsamples=n=240:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file='{aFile.Replace(":", "\\:")}'", "-f", "null", "-" });
+                "-af", $"aresample=48000,bandpass=f=1000:width_type=h:w=60,bandpass=f=1000:width_type=h:w=60,asetnsamples=n=240:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file='{aFile.Replace(":", "\\:")}'", "-f", "null", "-" });
             var flashes = Onsets(yFile, "lavfi.signalstats.YAVG", v => v > 128);
             var beeps = Onsets(aFile, "lavfi.astats.Overall.RMS_level", v => v > -35);
             L($"błyski w nagraniu: {flashes.Count} → {string.Join(" ", flashes.Select(t => t.ToString("0.000", CultureInfo.InvariantCulture)))}");

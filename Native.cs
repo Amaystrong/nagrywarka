@@ -1,3 +1,4 @@
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Nagrywarka;
@@ -70,6 +71,13 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    /// <summary>Pełna ścieżka do Eksploratora (bez szukania explorer.exe w folderze programu / bieżącym).</summary>
+    public static string ExplorerPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
     public static void AddExStyle(IntPtr hwnd, int flags)
     {
         var style = (long)GetWindowLongPtr(hwnd, GWL_EXSTYLE);
@@ -118,4 +126,41 @@ public sealed record CaptureRegion(MonitorInfo Monitor, int X, int Y, int Width,
     public int MonitorOffsetY => Y - Monitor.Top;
     public int Right => X + Width;
     public int Bottom => Y + Height;
+}
+
+/// <summary>Obiekt zadania Windows: procesy w nim giną razem z Nagrywarką (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).</summary>
+internal static class KillOnExitJob
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ExtendedLimits
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; // IO_COUNTERS
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    private static readonly Lazy<IntPtr> Job = new(() =>
+    {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        var info = new ExtendedLimits { LimitFlags = 0x2000 /* KILL_ON_JOB_CLOSE */ };
+        SetInformationJobObject(job, 9 /* ExtendedLimitInformation */, ref info, System.Runtime.InteropServices.Marshal.SizeOf<ExtendedLimits>());
+        return job;
+    });
+
+    public static void Add(Process p)
+    {
+        try { AssignProcessToJobObject(Job.Value, p.Handle); } catch { }
+    }
 }

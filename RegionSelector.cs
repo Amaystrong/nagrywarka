@@ -58,12 +58,16 @@ public static class RegionSelector
 
     private static List<OverlayWindow>? _active;
 
+    /// <summary>Anuluje trwające zaznaczanie (np. przy wyjściu z programu).</summary>
+    internal static void CancelActive() { foreach (var w in _active?.ToList() ?? new()) w.CancelSelection(); }
+#if DEBUG
     /// <summary>Do testów: ustawia zaznaczenie (DIP) na pierwszym monitorze, jakby użytkownik je narysował.</summary>
     internal static void TestSetSelection(Rect r) => _active?.FirstOrDefault()?.TestSetSelection(r);
-    internal static void TestCancel() => _active?.FirstOrDefault()?.TestCancel();
+    internal static void TestCancel() => CancelActive();
     /// <summary>Do testów: (zaznaczenie, pasek) w pikselach ekranu.</summary>
     internal static (Rect Sel, Rect Bar)? TestBar() => _active?.Select(w => w.TestBar()).FirstOrDefault(x => x != null);
     internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
+#endif
 
     private static void ToggleAudio(bool microphone) =>
         Toggle(s => { if (microphone) s.RecordMicrophone = !s.RecordMicrophone; else s.RecordSystemAudio = !s.RecordSystemAudio; });
@@ -280,7 +284,9 @@ public static class RegionSelector
         }
 
         /// <summary>Do testów: stany przycisków na pasku (kolejność: dźwięk, mikrofon, kursor, kliknięcia, klawisze).</summary>
+#if DEBUG
         internal BarToggle?[] TestToggles => new[] { _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn };
+#endif
         private void PlaceOnMonitor()
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -289,8 +295,9 @@ public static class RegionSelector
                 Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }
 
+        internal void CancelSelection() => Cancel();
+#if DEBUG
         internal void TestSetSelection(Rect r) { _sel = r; _mode = Mode.Editing; Refresh(); }
-        internal void TestCancel() => Cancel();
         internal (Rect Sel, Rect Bar)? TestBar()
         {
             if (_sel is not { } r || _bar.Visibility != Visibility.Visible) return null;
@@ -327,6 +334,7 @@ public static class RegionSelector
             sb.AppendLine($"zaznaczenie bez zmian: {_sel == selBefore && _mode == Mode.Editing}");
             return sb.ToString();
         }
+#endif
 
         public void ClearSelection()
         {

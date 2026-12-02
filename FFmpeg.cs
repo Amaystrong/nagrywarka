@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -74,6 +74,7 @@ public static class FFmpeg
             lock (stderr) stderr.AppendLine(e.Data);
         };
         p.Start();
+        KillOnExitJob.Add(p); // ffmpeg / ffprobe nie zostaną w tle po zamknięciu programu
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
         try

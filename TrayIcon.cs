@@ -42,8 +42,9 @@ public sealed class TrayIcon : IDisposable
         {
             // ikona z zasobów (.ico z wieloma rozmiarami) – rozmiar wg DPI zasobnika
             var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/nagrywarka.ico"));
-            icon = res != null
-                ? new System.Drawing.Icon(res.Stream, Forms.SystemInformation.SmallIconSize)
+            using var stream = res?.Stream;
+            icon = stream != null
+                ? new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize)
                 : System.Drawing.SystemIcons.Application;
         }
         catch { icon = System.Drawing.SystemIcons.Application; }
@@ -83,7 +84,9 @@ public sealed class TrayIcon : IDisposable
     {
         _icon.Visible = false;
         _icon.ContextMenuStrip?.Dispose();
+        var ic = _icon.Icon;
         _icon.Dispose();
+        if (ic != null && !ReferenceEquals(ic, System.Drawing.SystemIcons.Application)) ic.Dispose();
     }
 }
 

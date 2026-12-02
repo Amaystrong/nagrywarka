@@ -1,7 +1,7 @@
 @echo off
 rem Buduje Nagrywarke do folderu "publish". Wymaga .NET 8 SDK: https://dotnet.microsoft.com/download/dotnet/8.0
 cd /d "%~dp0"
-if not exist "ffmpeg\ffmpeg.exe" (
+if not exist "ffmpeg\avcodec-*.dll" (
     echo Brak ffmpeg - pobieram...
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0pobierz-ffmpeg.ps1" || goto ERR
 )

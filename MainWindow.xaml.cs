@@ -304,21 +304,10 @@ public partial class MainWindow : Window
 
     public void StartRecordingFromAnywhere() => OnHotkey();
 
+#if DEBUG
     /// <summary>Do testów: jak naciśnięcie skrótu nagrywania.</summary>
     internal void TestHotkey() => OnHotkey();
-
-    /// <summary>Dźwięk / efekty przełączone na pasku „Nagraj” – odśwież przełączniki w oknie głównym.</summary>
-    private void RefreshAudioToggles()
-    {
-        _loadingUi = true;
-        SystemAudioBox.IsChecked = _settings.RecordSystemAudio;
-        MicBox.IsChecked = _settings.RecordMicrophone;
-        FxCursorBox.IsChecked = _settings.EffectCursor;
-        FxClicksBox.IsChecked = _settings.EffectClicks;
-        FxKeysBox.IsChecked = _settings.EffectKeys;
-        FxAllKeysBox.IsEnabled = _settings.EffectKeys;
-        _loadingUi = false;
-    }
+#endif
 
     // ---------- efekty: kolor i rozmiar podświetlenia ----------
 
@@ -381,6 +370,16 @@ public partial class MainWindow : Window
         _loadingUi = false;
     }
 
+    /// <summary>Przy wyjściu z programu w trakcie nagrywania: zatrzymaj nagranie bez zapisu i poczekaj (maks. 8 s) na sprzątnięcie.</summary>
+    internal async Task StopRecordingForExitAsync()
+    {
+        if (!_busy) return;
+        _stopTcs?.TrySetResult(false);
+        _toolbar?.CancelCountdown();
+        RegionSelector.CancelActive(); // zaznaczanie obszaru jeszcze trwa → anuluj
+        for (int i = 0; i < 80 && _busy; i++) await Task.Delay(100);
+    }
+
     public void CloseForReal()
     {
         _exiting = true;
@@ -430,23 +429,18 @@ public partial class MainWindow : Window
 
     private IntPtr _prevForeground;
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-
     /// <summary>Aktywne okno innego programu albo Zero, gdy aktywne jest okno Nagrywarki.</summary>
     private static IntPtr ForeignForeground()
     {
-        var h = GetForegroundWindow();
+        var h = Native.GetForegroundWindow();
         if (h == IntPtr.Zero) return IntPtr.Zero;
-        GetWindowThreadProcessId(h, out var pid);
+        Native.GetWindowThreadProcessId(h, out var pid);
         return pid == (uint)Environment.ProcessId ? IntPtr.Zero : h;
     }
 
     private static void RestoreForeground(IntPtr h)
     {
-        if (h != IntPtr.Zero && IsWindow(h) && GetForegroundWindow() != h) SetForegroundWindow(h);
+        if (h != IntPtr.Zero && Native.IsWindow(h) && Native.GetForegroundWindow() != h) Native.SetForegroundWindow(h);
     }
 
     private async Task NewRecordingAsync()

@@ -61,11 +61,10 @@ public sealed class RecordingToolbar : Window
     private readonly CaptureRegion _region;
     private readonly StackPanel _panel;
     private readonly TextBlock _status;
-    private readonly Button _startBtn, _stopBtn, _cancelBtn;
+    private readonly Button _stopBtn, _cancelBtn;
     private readonly Ellipse _dot;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private Func<TimeSpan>? _elapsed;
-    private TaskCompletionSource<bool>? _startTcs;
     private int _ticks;
     private bool _counting, _countdownCancelled;
 
@@ -87,25 +86,21 @@ public sealed class RecordingToolbar : Window
 
         _dot = new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x4B, 0x55)), Margin = new Thickness(6, 0, 8, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
         _status = new TextBlock { Foreground = Brushes.White, FontSize = 15, FontFamily = new FontFamily("Segoe UI Semibold"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 12, 0), MinWidth = 60, Text = $"{region.Width}×{region.Height}" };
-        _startBtn = MakeButton("", "Start", Color.FromRgb(0x58, 0x65, 0xF2));
         _stopBtn = MakeButton("", "Stop", Color.FromRgb(0xED, 0x42, 0x45));
         _cancelBtn = MakeButton("", null, Color.FromRgb(0x2A, 0x2B, 0x33));
         _cancelBtn.ToolTip = "Anuluj (Esc)";
         _stopBtn.Visibility = Visibility.Collapsed;
 
-        _startBtn.Click += (_, _) => _startTcs?.TrySetResult(true);
         _stopBtn.Click += (_, _) => StopRequested?.Invoke(true);
         _cancelBtn.Click += (_, _) =>
         {
-            if (_startTcs is { Task.IsCompleted: false }) _startTcs.TrySetResult(false);
-            else if (_counting) _countdownCancelled = true;
+            if (_counting) _countdownCancelled = true;
             else StopRequested?.Invoke(false);
         };
 
         _panel = new StackPanel { Orientation = Orientation.Horizontal };
         _panel.Children.Add(_dot);
         _panel.Children.Add(_status);
-        _panel.Children.Add(_startBtn);
         _panel.Children.Add(_stopBtn);
         _panel.Children.Add(_cancelBtn);
 
@@ -196,17 +191,12 @@ public sealed class RecordingToolbar : Window
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
-    /// <summary>Czeka na kliknięcie Start (true) albo anulowanie (false).</summary>
-    public Task<bool> WaitForStartAsync()
-    {
-        _startTcs = new TaskCompletionSource<bool>();
-        return _startTcs.Task;
-    }
+    /// <summary>Przerywa odliczanie (np. przy wyjściu z programu).</summary>
+    public void CancelCountdown() { if (_counting) _countdownCancelled = true; }
 
     /// <summary>Odliczanie 2-1; false = anulowano przyciskiem ✕ / Esc.</summary>
     public async Task<bool> CountdownAsync(int seconds)
     {
-        _startBtn.Visibility = Visibility.Collapsed;
         _counting = true;
         _countdownCancelled = false;
         // duża cyfra na środku zaznaczenia (jak w Narzędziu Wycinanie); niewidoczna na nagraniu, przezroczysta dla myszy

@@ -141,15 +141,13 @@ public sealed class DarkDialog : Window
         return tcs.Task;
     }
 
-    /// <summary>Okienko z paskiem postępu. Zwraca okno – SetProgress / SetMessage / Close. Cancelled = kliknięto „Anuluj”.</summary>
+    /// <summary>Okienko z paskiem postępu. Zwraca okno – SetProgress / SetMessage / Close.</summary>
     public static DarkDialog Progress(Window? owner, string message, string title = "Nagrywarka", string cancelText = "Anuluj")
     {
         var d = new DarkDialog(owner, title, message, DialogKind.Info, "OK", cancelText, progress: true);
         d.Show();
         return d;
     }
-
-    public bool Cancelled => _result == false;
 
     public void SetProgress(double percent)
     {

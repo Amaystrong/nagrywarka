@@ -1,4 +1,4 @@
-using NAudio.CoreAudioApi;
+﻿using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace Nagrywarka;
@@ -43,7 +43,7 @@ public sealed class AudioRecorder : IDisposable
 
     public static AudioRecorder SystemAudio(string path)
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         var rec = new AudioRecorder(new WasapiLoopbackCapture(device), path, "dźwięk systemu");
         try
@@ -61,7 +61,7 @@ public sealed class AudioRecorder : IDisposable
 
     public static AudioRecorder Microphone(string path)
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
         return new AudioRecorder(new WasapiCapture(device), path, "mikrofon");
     }

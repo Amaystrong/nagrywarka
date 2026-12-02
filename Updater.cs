@@ -19,7 +19,18 @@ public static class Updater
     public static Version Current =>
         Assembly.GetEntryAssembly()?.GetName().Version is { } v ? new Version(v.Major, v.Minor, Math.Max(0, v.Build)) : new Version(0, 0, 0);
 
-    private sealed record Release(Version Version, string Tag, string Notes, string AssetName, string AssetUrl, long AssetSize);
+    private sealed record Release(Version Version, string Tag, string Notes, string AssetName, string AssetUrl, long AssetSize, string Digest);
+
+    /// <summary>Instalator wolno pobrać tylko z wydań tego repozytorium.</summary>
+    private static readonly string DownloadPrefix = $"https://github.com/{Repo}/releases/download/";
+
+    /// <summary>Folder na pobrane instalatory – czyszczony przy starcie (instalator ma ~140 MB).</summary>
+    public static string DownloadDir => Path.Combine(Path.GetTempPath(), "Nagrywarka-aktualizacja");
+
+    public static void CleanupDownloads()
+    {
+        try { if (Directory.Exists(DownloadDir)) Directory.Delete(DownloadDir, true); } catch { }
+    }
 
     /// <param name="manual">true = kliknięte „Sprawdź aktualizacje” – pokazuje też „masz najnowszą” i błędy.</param>
     public static async Task CheckAsync(AppSettings settings, bool manual)
@@ -87,19 +98,33 @@ public static class Updater
                     dlg.SetMessage($"Pobieranie Nagrywarki {rel.Version}…  {p:0}%");
                 }), cts.Token);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
+                CleanupDownloads(); // anulowane przez użytkownika – okienko już zamknięte
                 return;
             }
             catch (Exception ex)
             {
+                // także przekroczony czas (TaskCanceledException z HttpClient) i zła suma kontrolna
                 dlg.Close();
-                await Show($"Nie udało się pobrać aktualizacji.\n\n{ex.Message}", DialogKind.Warning);
+                CleanupDownloads();
+                var msg = ex is OperationCanceledException ? "Przekroczono czas pobierania – sprawdź połączenie z internetem." : ex.Message;
+                await Show($"Nie udało się pobrać aktualizacji.\n\n{msg}", DialogKind.Warning);
                 return;
             }
             dlg.SetMessage("Instalowanie – program za chwilę uruchomi się ponownie…");
 
-            Process.Start(new ProcessStartInfo(file, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS") { UseShellExecute = true });
+            try
+            {
+                Process.Start(new ProcessStartInfo(file, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                // np. anulowane okno SmartScreen / UAC
+                dlg.Close();
+                await Show($"Nie uruchomiono instalatora.\n\n{ex.Message}", DialogKind.Warning);
+                return;
+            }
             (Application.Current as App)?.ExitApp();
         }
         finally
@@ -135,15 +160,17 @@ public static class Updater
             if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                 !name.Contains("Setup", StringComparison.OrdinalIgnoreCase)) continue;
             var url = a.GetProperty("browser_download_url").GetString() ?? "";
-            if (!url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) continue;
-            return new Release(ver, tag, notes, name, url, a.GetProperty("size").GetInt64());
+            if (!url.StartsWith(DownloadPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var digest = a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : "";
+            return new Release(ver, tag, notes, name, url, a.GetProperty("size").GetInt64(), digest);
         }
         return null;
     }
 
     private static async Task<string> DownloadAsync(Release rel, IProgress<double> progress, CancellationToken ct)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "Nagrywarka-aktualizacja");
+        CleanupDownloads(); // stare instalatory
+        var dir = DownloadDir;
         Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, Path.GetFileName(rel.AssetName));
         using var http = NewClient(TimeSpan.FromMinutes(15));
@@ -166,8 +193,34 @@ public static class Updater
         var len = new FileInfo(file).Length;
         if (rel.AssetSize > 0 && len != rel.AssetSize)
             throw new InvalidOperationException($"Pobrany plik ma zły rozmiar ({len} zamiast {rel.AssetSize} bajtów).");
+        VerifyDigest(file, rel.Digest);
         return file;
     }
+
+    /// <summary>
+    /// Sprawdza SHA-256 pobranego instalatora z polem „digest” z API GitHuba („sha256:…”).
+    /// Brak sumy albo niezgodność = wyjątek – taki plik jest usuwany i nigdy nie jest uruchamiany.
+    /// </summary>
+    internal static void VerifyDigest(string file, string digest)
+    {
+        const string prefix = "sha256:";
+        if (string.IsNullOrWhiteSpace(digest) || !digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDelete(file);
+            throw new InvalidOperationException("GitHub nie podał sumy kontrolnej instalatora, więc nie da się sprawdzić, czy plik jest prawdziwy.\n" +
+                $"Pobierz aktualizację ręcznie: https://github.com/{Repo}/releases");
+        }
+        string actual;
+        using (var fs = File.OpenRead(file))
+            actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
+        if (!actual.Equals(digest[prefix.Length..].Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            TryDelete(file);
+            throw new InvalidOperationException("Suma kontrolna pobranego instalatora się nie zgadza – plik usunięto i nie uruchomiono go.");
+        }
+    }
+
+    private static void TryDelete(string f) { try { File.Delete(f); } catch { } }
 
     // Ciemne okienka programu, niemodalne (await) – UI nigdy nie jest zablokowane.
     // Wcześniej był tu MessageBox z MessageBoxOptions.DefaultDesktopOnly: taki komunikat wyświetla system

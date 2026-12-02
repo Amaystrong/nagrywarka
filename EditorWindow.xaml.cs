@@ -69,7 +69,20 @@ public partial class EditorWindow : Window
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
         PreviewKeyDown += OnKey;
-        Activated += (_, _) => UpdateSettingsText(); // ustawienia mogły się zmienić w oknie głównym
+        Activated += (_, _) =>
+        {
+            // ustawienia (także cel) mogły się zmienić w oknie głównym
+            if (_cts == null && _settings.Target != CurrentCardTarget())
+            {
+                bool was = _loadingUi;
+                _loadingUi = true;
+                SelectTargetCard(_settings.Target);
+                _loadingUi = was;
+                UpdateRangeText();
+            }
+            UpdateCustomCard();
+            UpdateSettingsText();
+        };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -422,6 +435,7 @@ public partial class EditorWindow : Window
         _fontPopup.IsOpen = true;
     }
 
+#if DEBUG
     internal bool TestFontPopupOpen => _fontPopup?.IsOpen == true;
     internal Point TestFontSizeBoxPoint() => _fontSizeBox!.PointToScreen(new Point(_fontSizeBox.ActualWidth / 2, _fontSizeBox.ActualHeight / 2));
     internal Point TestFontSliderPoint(double frac)
@@ -430,6 +444,7 @@ public partial class EditorWindow : Window
         return s.PointToScreen(new Point(6 + (s.ActualWidth - 12) * frac, s.ActualHeight / 2));
     }
     internal string TestFontSizeText => _fontSizeBox!.Text;
+#endif
 
     private void UpdateBgToggle() =>
         _bgToggle?.Set("", Annotations.CurrentTextBackground, $"Ciemne tło pod tekstem: {(Annotations.CurrentTextBackground ? "wł." : "wył.")}");
@@ -544,6 +559,7 @@ public partial class EditorWindow : Window
         if (_editing != null) EndTextEdit(true);
     }
 
+#if DEBUG
     // ---------- do testów myszą ----------
     internal (int VideoW, int VideoH) TestProbe() => (_videoW, _videoH);
     internal void TestSeekEnd() { PausePlayback(); SeekTo(Timeline.End); }
@@ -625,6 +641,7 @@ public partial class EditorWindow : Window
         Annotations.Select(_ann[1]);
         AnnotationsChanged();
     }
+#endif
 
     private static Border Separator() => new()
     {
@@ -715,7 +732,12 @@ public partial class EditorWindow : Window
         DiscordCard.IsChecked = t == TargetPlatform.Discord;
         MessengerCard.IsChecked = t == TargetPlatform.Messenger;
         CustomCard.IsChecked = t == TargetPlatform.Custom;
+        NoLimitCard.IsChecked = t == TargetPlatform.NoLimit;
     }
+
+    private TargetPlatform? CurrentCardTarget() =>
+        DiscordCard.IsChecked == true ? TargetPlatform.Discord : MessengerCard.IsChecked == true ? TargetPlatform.Messenger
+        : CustomCard.IsChecked == true ? TargetPlatform.Custom : NoLimitCard.IsChecked == true ? TargetPlatform.NoLimit : null;
 
     private void TargetCard_Checked(object sender, RoutedEventArgs e)
     {
@@ -723,6 +745,7 @@ public partial class EditorWindow : Window
         if (_loadingUi) return;
         var t = sender == DiscordCard ? TargetPlatform.Discord
               : sender == MessengerCard ? TargetPlatform.Messenger
+              : sender == NoLimitCard ? TargetPlatform.NoLimit
               : TargetPlatform.Custom;
         _settings.Target = t;
         _settings.Save();
@@ -799,7 +822,7 @@ public partial class EditorWindow : Window
         _cts = new CancellationTokenSource();
         ConvertLabel.Text = "Anuluj";
         ConvertIcon.Text = "";
-        DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = false;
+        DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = false;
         CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = false;
         SaveButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
@@ -864,7 +887,7 @@ public partial class EditorWindow : Window
             _cts = null;
             ConvertLabel.Text = "Konwertuj i kopiuj do schowka";
             ConvertIcon.Text = "";
-            DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = true;
+            DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = true;
             CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = true;
             Progress.Visibility = Visibility.Collapsed;
         }
@@ -970,7 +993,7 @@ public partial class EditorWindow : Window
     private void ShowFolderButton_Click(object sender, RoutedEventArgs e)
     {
         if (_result != null && File.Exists(_result))
-            Process.Start("explorer.exe", $"/select,\"{_result}\"");
+            Process.Start(Native.ExplorerPath, $"/select,\"{_result}\"");
     }
 
     // ---------- pomocnicze ----------

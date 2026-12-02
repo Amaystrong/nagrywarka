@@ -66,7 +66,7 @@ Root: HKCU; Subkey: "Software\Nagrywarka"; ValueType: dword; ValueName: "Autosta
 Filename: "{app}\Nagrywarka.exe"; Description: "Uruchom Nagrywarkę"; Flags: nowait postinstall
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM Nagrywarka.exe /F"; Flags: runhidden; RunOnceId: "ZamknijNagrywarke"
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM Nagrywarka.exe /F /T"; Flags: runhidden; RunOnceId: "ZamknijNagrywarke"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -74,7 +74,7 @@ var
   Code: Integer;
 begin
   // Program działa w tle (ikona przy zegarze) – zamykamy go przed podmianą plików.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Nagrywarka.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Nagrywarka.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
   Result := '';
 end;

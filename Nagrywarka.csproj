@@ -12,13 +12,21 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>Nagrywarka</AssemblyName>
     <RootNamespace>Nagrywarka</RootNamespace>
-    <Version>1.5.1</Version>
+    <Version>1.6.0</Version>
     <ApplicationIcon>Assets\nagrywarka.ico</ApplicationIcon>
-    <!-- Pozwala zbudowaÄ‡ projekt takĹĽe poza Windows (CI); uruchomiÄ‡ da siÄ™ tylko na Windows. -->
+    <!-- Pozwala zbudować projekt także poza Windows (CI); uruchomić da się tylko na Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- Bez obcojęzycznych zasobów .NET / WPF (cs, de, es, fr… – ok. 200 plików); program jest po polsku. -->
+    <SatelliteResourceLanguages>pl</SatelliteResourceLanguages>
   </PropertyGroup>
 
-  <!-- WPF wyĹ‚Ä…cza System.IO z ImplicitUsings (konflikt Path z System.Windows.Shapes) â€“ dodajemy go jawnie. -->
+  <!-- Testy automatyczne (przełączniki test, zrzut; sterowanie myszą i klawiaturą) tylko w kompilacji Debug.
+       Instalator i GitHub Actions budują Release – bez tego kodu. -->
+  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
+    <Compile Remove="TestReplay.cs;AppTests.cs;TestAudit.cs" />
+  </ItemGroup>
+
+  <!-- WPF wyłącza System.IO z ImplicitUsings (konflikt Path z System.Windows.Shapes) – dodajemy go jawnie. -->
   <ItemGroup>
     <Using Include="System.IO" />
     <Using Remove="System.Windows.Forms" />
@@ -38,9 +46,9 @@
     <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
   </ItemGroup>
 
-  <!-- ffmpeg.exe i ffprobe.exe z folderu ffmpeg\ sÄ… kopiowane obok programu. -->
+  <!-- FFmpeg (wersja „shared”: małe ffmpeg.exe / ffprobe.exe + wspólne biblioteki .dll) z folderu ffmpeg\ trafia do ffmpeg\ obok programu. -->
   <ItemGroup>
-    <None Include="ffmpeg\*.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="ffmpeg\*.exe;ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

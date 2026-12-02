@@ -90,8 +90,9 @@ public sealed class ReplayBuffer : IDisposable
 
     private void TryAddAudio(Func<AudioRing> create)
     {
-        try { var a = create(); a.Start(); _audio.Add(a); }
-        catch (Exception ex) { Log.Write("powtórka: dźwięk pominięty – " + ex.Message); }
+        AudioRing? a = null;
+        try { a = create(); a.Start(); _audio.Add(a); }
+        catch (Exception ex) { a?.Dispose(); Log.Write("powtórka: dźwięk pominięty – " + ex.Message); }
     }
 
     private IEnumerable<(string Name, List<string> Args)> Strategies((int Adapter, int Output) dxgi)
@@ -111,13 +112,14 @@ public sealed class ReplayBuffer : IDisposable
                 "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
                 "-f", "segment", "-segment_time", SegmentSeconds.ToString(CultureInfo.InvariantCulture),
                 "-segment_wrap", _wrap.ToString(), "-reset_timestamps", "1",
+                "-segment_list_size", (_wrap * 2).ToString(), // lista nie rośnie bez końca przy wielogodzinnej pracy w tle
                 "-segment_list", Path.Combine(Dir, "lista.csv"), "-segment_list_type", "csv",
                 "-segment_format", "mpegts", Path.Combine(Dir, "seg_%03d.ts"),
             });
             return a;
         }
         // jakość: CQ 23 z limitem ~20 Mb/s – dla nagrań ekranu zwykle 2–8 Mb/s
-        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-delay", "0"));
+        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-delay", "0", "-profile:v", "high"));
         // -tune ll: bez kolejki „lookahead” – FFmpeg zużywa ok. 120 MB zamiast ~280 MB pamięci, jakość dla ekranu praktycznie ta sama;
         // -delay 0: bez kolejki klatek w enkoderze → dokładny zegar
         yield return ("AMD", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-b:v", "12M", "-maxrate", "20M", "-pix_fmt", "nv12"));
@@ -151,8 +153,9 @@ public sealed class ReplayBuffer : IDisposable
         var done = await Task.WhenAny(first.Task, Task.Delay(8000));
         if (done == first.Task && first.Task.Result && !p.HasExited) return true;
         _ffmpeg = null;
-        try { if (!p.HasExited) p.Kill(true); } catch { }
+        try { if (!p.HasExited) p.Kill(true); p.WaitForExit(2000); } catch { }
         lock (errors) Log.Write("powtórka: enkoder nie działa – " + string.Join(" | ", errors.TakeLast(2)));
+        p.Dispose();
         return false;
     }
 
@@ -233,6 +236,20 @@ public sealed class ReplayBuffer : IDisposable
     /// <summary>Zapisuje ostatnie <paramref name="seconds"/> s do nowej sesji. Zwraca (plik, sesja). Bufor nagrywa dalej.</summary>
     public async Task<(string File, string Session)> SaveAsync(double seconds)
     {
+        // w trakcie zapisu restart bufora (zmiana ekranu, dźwięku, padnięty FFmpeg) czeka – nie wyczyści dźwięku ani plików
+        await _gate.WaitAsync();
+        string? session = null;
+        try { return await SaveCoreAsync(seconds, s => session = s); }
+        catch
+        {
+            if (session != null) TempFiles.DeleteSession(session); // nieudany zapis nie zostawia folderu na dysku
+            throw;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<(string File, string Session)> SaveCoreAsync(double seconds, Action<string> sessionCreated)
+    {
         if (!Running) throw new InvalidOperationException("Powtórka nie jest włączona.");
         double nowStream = _clock.Elapsed.TotalSeconds - _videoStart;
 
@@ -269,6 +286,7 @@ public sealed class ReplayBuffer : IDisposable
         if (use.Count == 0) throw new InvalidOperationException("Bufor powtórki jest jeszcze pusty – spróbuj za chwilę.");
 
         var session = TempFiles.NewSession();
+        sessionCreated(session);
         // kopie segmentów (pierścień nadpisuje pliki w trakcie)
         var copies = new List<string>();
         for (int i = 0; i < use.Count; i++)
@@ -344,43 +362,6 @@ public sealed class ReplayBuffer : IDisposable
     }
 }
 
-/// <summary>Obiekt zadania Windows: procesy w nim giną razem z Nagrywarką (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).</summary>
-internal static class KillOnExitJob
-{
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct ExtendedLimits
-    {
-        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass, SchedulingClass;
-        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; // IO_COUNTERS
-        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
-    }
-
-    private static readonly Lazy<IntPtr> Job = new(() =>
-    {
-        var job = CreateJobObject(IntPtr.Zero, null);
-        var info = new ExtendedLimits { LimitFlags = 0x2000 /* KILL_ON_JOB_CLOSE */ };
-        SetInformationJobObject(job, 9 /* ExtendedLimitInformation */, ref info, System.Runtime.InteropServices.Marshal.SizeOf<ExtendedLimits>());
-        return job;
-    });
-
-    public static void Add(Process p)
-    {
-        try { AssignProcessToJobObject(Job.Value, p.Handle); } catch { }
-    }
-}
-
 /// <summary>
 /// Dźwięk WASAPI w pierścieniowym buforze w pamięci: kawałki ze znacznikiem czasu wspólnego zegara.
 /// Loopback dostaje w tle odtwarzaną ciszę, żeby strumień był ciągły (jak w AudioRecorder).
@@ -439,7 +420,8 @@ internal sealed class AudioRing : IDisposable
 
     public static AudioRing SystemAudio(Stopwatch clock, double keep)
     {
-        var device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        using var enumerator = new MMDeviceEnumerator();
+        var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         var ring = new AudioRing(new WasapiLoopbackCapture(device), clock, keep);
         try
         {
@@ -452,7 +434,8 @@ internal sealed class AudioRing : IDisposable
 
     public static AudioRing Microphone(Stopwatch clock, double keep)
     {
-        var device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+        using var enumerator = new MMDeviceEnumerator();
+        var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
         return new AudioRing(new WasapiCapture(device), clock, keep);
     }
 

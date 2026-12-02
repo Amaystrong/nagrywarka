@@ -4,12 +4,11 @@ publish/
 publish-installer/
 dist/
 ffmpeg/*.exe
+ffmpeg/*.dll
 pliki-testowe/
 *.user
 .vs/
-screens/ikona-exe.png
-screens/pasek-nagraj.png
-screens/komunikat-*.png
-screens/pasek-efekty.png
-screens/efekty-klatka.png
-screens/pasek-stany.png
+# zrzuty z testów (--zrzut); w repozytorium są tylko te używane w README.md
+screens/*
+!screens/edytor.png
+!screens/okno-glowne.png

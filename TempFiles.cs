@@ -40,6 +40,7 @@ public static class TempFiles
         var keepDir = keepFile != null ? Path.GetDirectoryName(keepFile) : null;
         CleanDir(ClipboardDir, ClipboardKeep, keepDir);
         CleanDir(SessionsDir, TimeSpan.FromHours(24), null);
+        Updater.CleanupDownloads(); // stare instalatory aktualizacji (~140 MB każdy)
     }
 
     private static void CleanDir(string root, TimeSpan maxAge, string? keepDir)

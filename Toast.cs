@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -75,7 +75,7 @@ public sealed class Toast : Window
             show.Click += (_, e) =>
             {
                 e.Handled = true;
-                if (File.Exists(file)) Process.Start("explorer.exe", $"/select,\"{file}\"");
+                if (File.Exists(file)) Process.Start(Native.ExplorerPath, $"/select,\"{file}\"");
                 CloseAnimated();
             };
             DockPanel.SetDock(show, Dock.Right);

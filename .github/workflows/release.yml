@@ -17,17 +17,24 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # akcje przypięte do konkretnych commitów (SHA), a nie do zmiennych tagów
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '8.0.x'
 
+      # Wersja z taga albo z formularza – przez zmienne środowiskowe (bez wklejania do skryptu) i ze sprawdzeniem formatu.
       - name: Wersja z taga
         id: ver
         shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if ('${{ github.ref_type }}' -eq 'tag') { $v = '${{ github.ref_name }}'.TrimStart('v') } else { $v = '${{ inputs.version }}' }
+          if ($env:REF_TYPE -eq 'tag') { $v = $env:REF_NAME.TrimStart('v') } else { $v = $env:INPUT_VERSION }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Zła wersja: '$v' (oczekiwano np. 1.2.0)" }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: FFmpeg
@@ -41,11 +48,13 @@ jobs:
 
       - name: Budowanie instalatora
         shell: pwsh
-        run: ./zbuduj-instalator.ps1 -Version ${{ steps.ver.outputs.version }}
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: ./zbuduj-instalator.ps1 -Version $env:VERSION
 
       - name: Wydanie na GitHubie
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Nagrywarka ${{ steps.ver.outputs.version }}
           files: dist/NagrywarkaSetup-${{ steps.ver.outputs.version }}.exe
@@ -53,7 +62,7 @@ jobs:
 
       - name: Artefakt (test bez taga)
         if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: NagrywarkaSetup-${{ steps.ver.outputs.version }}
           path: dist/NagrywarkaSetup-${{ steps.ver.outputs.version }}.exe

@@ -45,7 +45,8 @@ public sealed class RecordingEffects : IDisposable
     private IntPtr _mouseHook, _keyHook;
     private EffectWindow? _highlight;
     private KeyWindow? _keys;
-    private bool _ctrl, _alt, _shift, _win;
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+    private static bool Pressed(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
     private readonly HashSet<int> _held = new();
     private bool _disposed;
 
@@ -57,11 +58,13 @@ public sealed class RecordingEffects : IDisposable
         _keyProc = KeyHook;
     }
 
+#if DEBUG
     /// <summary>Do testów: efekt kliknięcia i podpowiedź klawiszy bez prawdziwej myszy/klawiatury.</summary>
     internal void TestClick(int x, int y) => EffectWindow.Ripple(Color.FromRgb(0x58, 0x8B, 0xFF), x, y, Scale(x, y));
     internal void TestKeys(string text) => _keys?.ShowKeys(text);
     internal void TestMoveHighlight(int x, int y) => MoveHighlight(x, y, wake: true);
     internal bool HooksInstalled => _mouseHook != IntPtr.Zero || _keyHook != IntPtr.Zero;
+#endif
 
     public static bool AnyEnabled(AppSettings s) => s.EffectCursor || s.EffectClicks || s.EffectKeys;
 
@@ -93,10 +96,10 @@ public sealed class RecordingEffects : IDisposable
         // callback na wątku UI (tam założono hak) – tylko szybkie operacje
         if (code >= 0 && !_disposed)
         {
-            var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             int msg = wParam.ToInt32();
             if (_settings.EffectClicks && msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
             {
+                var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam); // tylko przy kliknięciu, nie przy każdym ruchu myszy
                 var color = msg switch
                 {
                     WM_RBUTTONDOWN => Color.FromRgb(0xFF, 0x8A, 0x1E),
@@ -178,10 +181,9 @@ public sealed class RecordingEffects : IDisposable
             int vk = (int)k.vkCode;
             switch (vk)
             {
-                case 0x10 or 0xA0 or 0xA1: if (down || up) _shift = down; break;   // Shift
-                case 0x11 or 0xA2 or 0xA3: if (down || up) _ctrl = down; break;    // Ctrl
-                case 0x12 or 0xA4 or 0xA5: if (down || up) _alt = down; break;     // Alt
-                case 0x5B or 0x5C: if (down || up) _win = down; break;             // Win
+                // modyfikatory: stan czytany w Describe() wprost z systemu (GetAsyncKeyState) – nie „zawiesza się”
+                // po Win+L, Ctrl+Alt+Del czy oknie UAC, kiedy puszczenie klawisza nie dociera do haka
+                case 0x10 or 0xA0 or 0xA1 or 0x11 or 0xA2 or 0xA3 or 0x12 or 0xA4 or 0xA5 or 0x5B or 0x5C: break;
                 default:
                     if (up) _held.Remove(vk);
                     // przytrzymany klawisz (autopowtarzanie bez puszczenia) nie liczy się jako kolejne naciśnięcie
@@ -197,11 +199,20 @@ public sealed class RecordingEffects : IDisposable
     }
 
     /// <summary>Tekst do pokazania albo null (prywatność: bez modyfikatora pokazujemy tylko klawisze specjalne).</summary>
-    private string? Describe(int vk)
+    private string? Describe(int vk) => DescribeKey(vk, _settings);
+
+    internal static string? DescribeKey(int vk, AppSettings _settings)
     {
+        bool lctrl = Pressed(0xA2), rctrl = Pressed(0xA3), lalt = Pressed(0xA4), ralt = Pressed(0xA5);
+        bool shift = Pressed(0xA0) || Pressed(0xA1), win = Pressed(0x5B) || Pressed(0x5C);
+        // AltGr (prawy Alt w polskim układzie) = system dokleja sztuczny lewy Ctrl. AltGr + litera to zwykły znak (ą, ę, ś…),
+        // a nie skrót – traktujemy go jak pisanie (prywatność: nie pokazujemy go bez „Pokazuj wszystkie klawisze”).
+        bool altGr = ralt && lctrl && !rctrl && !lalt;
+        bool _ctrl = (lctrl || rctrl) && !altGr, _alt = (lalt || ralt) && !altGr, _shift = shift, _win = win;
         // nasz skrót nagrywania (stop) nie pokazuje się na końcu nagrania
         uint mods = (uint)((_alt ? 1 : 0) | (_ctrl ? 2 : 0) | (_shift ? 4 : 0) | (_win ? 8 : 0));
         if (vk == _settings.HotkeyKey && mods == _settings.HotkeyModifiers) return null;
+        if (vk == _settings.ReplayHotkeyKey && mods == _settings.ReplayHotkeyModifiers) return null;
         bool withModifier = _ctrl || _alt || _win;
         string? special = vk switch
         {

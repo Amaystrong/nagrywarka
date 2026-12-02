@@ -86,7 +86,7 @@
                 <Border Grid.Row="4" Height="1" Background="{StaticResource BorderBrush}" Margin="0,12,0,12"/>
 
                 <!-- Cel: karty -->
-                <UniformGrid Grid.Row="5" Rows="1" Columns="3">
+                <UniformGrid Grid.Row="5" Rows="1" Columns="4">
                     <RadioButton x:Name="DiscordCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="0,0,6,0" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="{StaticResource DiscordLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -105,7 +105,7 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="CustomCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked">
+                    <RadioButton x:Name="CustomCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
                                 <TextBlock Text="&#xE9E9;" Style="{StaticResource IconText}" Foreground="{StaticResource AccentLightBrush}"/>
@@ -118,6 +118,19 @@
                                              LostFocus="CustomLimit_Commit" KeyDown="CustomLimit_KeyDown"/>
                                     <TextBlock Text="MB" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
                                 </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NoLimitCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked"
+                                 ToolTip="Bez limitu rozmiaru – jakość według wybranego kodeka, plik może być duży">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
+                                <TextBlock Text="∞" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Margin="0,-3,0,0" Foreground="{StaticResource AccentLightBrush}"/>
+                            </Border>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="Bez limitu" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="pełna jakość" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>

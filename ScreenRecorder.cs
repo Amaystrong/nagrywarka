@@ -110,7 +110,7 @@ public sealed class ScreenRecorder : IDisposable
             {
                 case Strategy.DdaNvenc:
                     args.AddRange(new[] { "-filter_complex", grab + "[v]", "-map", "[v]",
-                        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-g", gop });
+                        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "high", "-g", gop }); // high = zawsze 4:2:0 (zgodne z telefonami)
                     break;
                 case Strategy.DdaDownloadNvenc:
                     args.AddRange(new[] { "-filter_complex", grab + ",hwdownload,format=bgra[v]", "-map", "[v]",
@@ -153,6 +153,7 @@ public sealed class ScreenRecorder : IDisposable
         try
         {
             p.Start();
+            KillOnExitJob.Add(p); // FFmpeg ginie razem z Nagrywarką (także przy ubiciu programu)
         }
         catch (Exception ex)
         {
