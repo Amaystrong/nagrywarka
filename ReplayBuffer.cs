@@ -41,7 +41,16 @@ public sealed class ReplayBuffer : IDisposable
 
     // ---------- start / stop ----------
 
+    private readonly SemaphoreSlim _gate = new(1, 1); // start / stop nigdy równocześnie
+
     public async Task StartAsync()
+    {
+        await _gate.WaitAsync();
+        try { await StartCoreAsync(); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task StartCoreAsync()
     {
         _stopping = false;
         await StopInternalAsync();
@@ -108,10 +117,10 @@ public sealed class ReplayBuffer : IDisposable
             return a;
         }
         // jakość: CQ 23 z limitem ~20 Mb/s – dla nagrań ekranu zwykle 2–8 Mb/s
-        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M"));
+        yield return ("NVENC", Common(grab, "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-delay", "0")); // delay 0: bez kolejki klatek w enkoderze → dokładny zegar
         yield return ("AMD", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-b:v", "12M", "-maxrate", "20M", "-pix_fmt", "nv12"));
         yield return ("Intel", Common(grab + ",hwdownload,format=bgra", "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "25", "-pix_fmt", "nv12"));
-        yield return ("CPU", Common(grab + ",hwdownload,format=bgra", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p"));
+        yield return ("CPU", Common(grab + ",hwdownload,format=bgra", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-pix_fmt", "yuv420p"));
     }
 
     private async Task<bool> TryStartAsync(List<string> args)
@@ -125,7 +134,8 @@ public sealed class ReplayBuffer : IDisposable
             if (e.Data != null && e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var n) && n > 0 && !first.Task.IsCompleted)
             {
                 // pierwsza klatka ≈ chwila startu strumienia (ze zgłoszeniem co ~0,5 s – odejmujemy czas tych klatek)
-                _videoStart = _clock.Elapsed.TotalSeconds - n / 30.0;
+                // + ok. 0,13 s: klatki w drodze (przechwycenie → filtr → enkoder), zmierzone testem błysk/pik
+                _videoStart = _clock.Elapsed.TotalSeconds - n / 30.0 - 0.13;
                 first.TrySetResult(true);
             }
         };
@@ -177,7 +187,9 @@ public sealed class ReplayBuffer : IDisposable
     public async Task StopAsync()
     {
         _stopping = true;
-        await StopInternalAsync();
+        await _gate.WaitAsync();
+        try { await StopInternalAsync(); }
+        finally { _gate.Release(); }
         try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { }
         SetStatus("wyłączona");
     }
@@ -245,10 +257,12 @@ public sealed class ReplayBuffer : IDisposable
         double lastEnd = entries.Count > 0 ? entries[^1].End : 0;
         int lastIdx = entries.Count > 0 ? int.Parse(Path.GetFileNameWithoutExtension(entries[^1].File)[4..]) : -1;
         var current = Path.Combine(Dir, $"seg_{(lastIdx + 1) % _wrap:000}.ts");
+        // ten plik w liście to najstarszy wpis z poprzedniego okrążenia – jest już nadpisywany bieżącym segmentem
+        entries.RemoveAll(x => x.File == current);
         if (File.Exists(current) && new FileInfo(current).Length > 0)
             entries.Add((current, lastEnd, nowStream));
 
-        double from = nowStream - seconds;
+        double from = nowStream - seconds - 4; // zapas: dokładne przycięcie i tak liczy się od faktycznego końca obrazu
         var use = entries.Where(x => x.End > from && File.Exists(x.File)).ToList();
         if (use.Count == 0) throw new InvalidOperationException("Bufor powtórki jest jeszcze pusty – spróbuj za chwilę.");
 
@@ -269,11 +283,17 @@ public sealed class ReplayBuffer : IDisposable
         // faktyczny koniec obrazu = początek pierwszego segmentu + długość sklejenia (ostatni segment bywa krótszy)
         double s0 = use[0].Start;
         double joined;
-        try { joined = await FFmpeg.GetDurationAsync(copies[^1]) + (use[^1].Start - s0); }
+        try
+        {
+            // faktyczne długości kopii (lista CSV bywa przesunięta o ułamek sekundy)
+            var durs = await Task.WhenAll(copies.Select(c => FFmpeg.GetDurationAsync(c)));
+            joined = durs.Sum();
+        }
         catch { joined = nowStream - s0; }
         double end = s0 + joined;
         double start = Math.Max(s0, end - seconds);
         double len = end - start;
+        Log.Write($"powtórka: teraz {nowStream:0.00} s strumienia, segmenty {string.Join(" ", use.Select(u => $"{Path.GetFileName(u.File)}[{u.Start:0.0}-{u.End:0.0}]"))}, sklejone {joined:0.00} s → {start:0.00}–{end:0.00}");
 
         // dźwięk dokładnie z tego samego przedziału (zegar wspólny z obrazem)
         var wavs = new List<string>();

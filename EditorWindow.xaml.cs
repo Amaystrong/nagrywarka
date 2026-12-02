@@ -281,7 +281,9 @@ public partial class EditorWindow : Window
         _fontSizeBox = new TextBox { Width = 46, Height = 32, Margin = new Thickness(8, 0, 0, 0), Text = "70", VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center, IsReadOnly = true, IsReadOnlyCaretVisible = false, Focusable = false, Cursor = Cursors.Hand,
             ToolTip = "Rozmiar czcionki (pkt przy filmie 1080p, 8–200). Kliknij – suwak; kółko myszy też zmienia." };
-        _fontSizeBox.PreviewMouseLeftButtonDown += (_, e) => { ToggleFontPopup(); e.Handled = true; };
+        // otwieranie przy puszczeniu przycisku – okienko otwarte przy wciśnięciu zamykałoby się od razu (StaysOpen = false)
+        _fontSizeBox.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
+        _fontSizeBox.PreviewMouseLeftButtonUp += (_, e) => { ToggleFontPopup(); e.Handled = true; };
         _fontSizeBox.PreviewMouseWheel += (_, e) => { StepFontSize(e.Delta > 0 ? +2 : -2); e.Handled = true; };
         BuildFontPopup();
         var up = new Button { Style = (Style)res["IconButton"], Content = "", Width = 20, Height = 15, FontSize = 9, Focusable = false, ToolTip = "Większa czcionka" };

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Windows;
@@ -16,7 +16,7 @@ namespace Nagrywarka;
 /// </summary>
 public partial class App
 {
-    private async Task TestReplayAsync(string dir)
+    private async Task TestReplayAsync(string dir, bool useKeys = true)
     {
         Directory.CreateDirectory(dir);
         var logFile = Path.Combine(dir, "test-powtorka.txt");
@@ -30,6 +30,12 @@ public partial class App
             var settings = main.Settings;
             L($"ustawienia: powtórka={settings.ReplayEnabled}, {settings.ReplaySeconds} s, skrót {settings.ReplayHotkeyLabel}, system={settings.RecordSystemAudio}, mikrofon={settings.RecordMicrophone}");
             for (int i = 0; i < 100 && main.Replay?.Running != true; i++) await Task.Delay(100);
+            if (!settings.RecordSystemAudio)
+            {
+                settings.RecordSystemAudio = true; // tylko w pamięci, na czas testu (sprawdzenie zgrania dźwięku)
+                L("dźwięk systemowy włączony na czas testu – restart bufora");
+                await main.ApplyReplayAsync();
+            }
             if (main.Replay?.Running != true) { L("BŁĄD: powtórka nie wystartowała – " + main.Replay?.Status); return; }
             L("bufor: " + main.Replay.Status);
 
@@ -88,10 +94,14 @@ public partial class App
             if ((mods & 1) != 0) modKeys.Add(0x12);
             if ((mods & 4) != 0) modKeys.Add(0x10);
             if ((mods & 8) != 0) modKeys.Add(0x5B);
-            foreach (var k in modKeys) Down(k);
-            Down(vk); await Task.Delay(40); Up(vk);
-            foreach (var k in Enumerable.Reverse(modKeys)) Up(k);
-            L($"naciśnięto {settings.ReplayHotkeyLabel}");
+            if (useKeys)
+            {
+                foreach (var k in modKeys) Down(k);
+                Down(vk); await Task.Delay(40); Up(vk);
+                foreach (var k in Enumerable.Reverse(modKeys)) Up(k);
+                L($"naciśnięto {settings.ReplayHotkeyLabel}");
+            }
+            else { _ = main.SaveReplayAsync(); L("zapis powtórki (bez klawiszy)"); }
 
             string? file = null;
             for (int i = 0; i < 300 && file == null; i++)
@@ -147,8 +157,7 @@ public partial class App
         {
             try { output?.Stop(); output?.Dispose(); } catch { }
             flash?.Close();
-            foreach (var w in Windows.OfType<EditorWindow>().ToList()) { try { w.Close(); } catch { } }
-            try { if (_main?.Replay != null) await _main.Replay.StopAsync(); } catch { }
+            try { if (_main?.Replay != null) await Task.WhenAny(_main.Replay.StopAsync(), Task.Delay(5000)); } catch { }
             L("koniec testu");
             _tray?.Dispose();
             Environment.Exit(0);

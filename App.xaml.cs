@@ -118,7 +118,7 @@ public partial class App : Application
         var rpIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--test-powtorka", StringComparison.OrdinalIgnoreCase));
         if (rpIdx >= 0 && rpIdx + 1 < e.Args.Length)
         {
-            _ = TestReplayAsync(e.Args[rpIdx + 1]);
+            _ = TestReplayAsync(e.Args[rpIdx + 1], useKeys: !e.Args.Contains("bez-klawiszy"));
             return;
         }
 
