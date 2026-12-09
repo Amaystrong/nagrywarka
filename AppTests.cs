@@ -542,6 +542,39 @@ public partial class App
             await Key(0x0D);
             L($"po Enter: ostatni {ed.TestDescribe(^1)}");
 
+            // 6j) przeciąganie znacznika odtwarzania na osi czasu (prawdziwa mysz) – podgląd przewija się na żywo
+            {
+                double D = ed.TestDuration;
+                var from = ed.TestTimelinePoint(ed.TestPosition);
+                var to = ed.TestTimelinePoint(D * 0.75);
+                Mouse(from); await Task.Delay(120);
+                ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(80);
+                var seen = new List<string>();
+                for (int k = 1; k <= 20; k++)
+                {
+                    Mouse(new Point(from.X + (to.X - from.X) * k / 20, from.Y)); await Task.Delay(40);
+                    if (k % 5 == 0) seen.Add($"{ed.TestPosition:0.0}/{ed.TestPlayerPosition:0.0}");
+                }
+                ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(400);
+                L($"przeciąganie znacznika (oś/podgląd w s): {string.Join(", ", seen)}; po puszczeniu {ed.TestPosition:0.00} s (cel {D * 0.75:0.00}), podgląd {ed.TestPlayerPosition:0.00} s");
+                // w trakcie odtwarzania: przeciągnięcie wstecz, po puszczeniu odtwarzanie wraca
+                ed.TestTogglePlay(); await Task.Delay(600);
+                var p2 = ed.TestTimelinePoint(ed.TestPosition);
+                Mouse(p2); await Task.Delay(100);
+                ScreenGrab.mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(60);
+                bool pausedWhileDrag = !ed.TestPlaying;
+                for (int k = 1; k <= 10; k++) { Mouse(new Point(p2.X - (p2.X - ed.TestTimelinePoint(D * 0.3).X) * k / 10, p2.Y)); await Task.Delay(40); }
+                ScreenGrab.mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(500);
+                L($"przeciąganie w trakcie odtwarzania: pauza w trakcie {pausedWhileDrag}, odtwarzanie po puszczeniu {ed.TestPlaying}, pozycja {ed.TestPosition:0.0} s");
+                if (ed.TestPlaying) ed.TestTogglePlay();
+                // klik w uchwyt przycinania nadal przesuwa uchwyt, a nie znacznik
+                double startBefore = ed.TestTrimStart;
+                var st = ed.TestTimelinePoint(ed.TestTrimStart);
+                await DragTo(st, new Point(st.X + 60, st.Y));
+                L($"uchwyt początku: {startBefore:0.00} → {ed.TestTrimStart:0.00} s (przesunięty: {ed.TestTrimStart > startBefore + 0.1})");
+                ed.TestSetTrim(0, D);
+            }
+
             // 7) okno zmaksymalizowane, odtwarzanie w trakcie – rysowanie strzałki
             ed.WindowState = WindowState.Maximized;
             await Task.Delay(1200);

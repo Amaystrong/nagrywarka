@@ -48,6 +48,24 @@ public partial class EditorWindow : Window
         Timeline.RangeChanged += () => { MarkStale(); UpdateRangeText(); };
         Timeline.ScrubRequested += t => { PausePlayback(); SeekTo(t); };
         Timeline.SeekRequested += t => SeekTo(t);
+        // przeciąganie znacznika: pauza na czas przeciągania, podgląd przewijany raz na klatkę ekranu, potem wznowienie
+        Timeline.PlayheadDragStarted += () =>
+        {
+            _resumeAfterDrag = _playing;
+            PausePlayback();
+            CompositionTarget.Rendering += OnScrubFrame;
+        };
+        Timeline.PlayheadDragged += t => _scrubTarget = t;
+        Timeline.PlayheadDragEnded += () =>
+        {
+            CompositionTarget.Rendering -= OnScrubFrame;
+            if (_scrubTarget is { } t) { _scrubTarget = null; SeekTo(t); }
+            if (_resumeAfterDrag && _mediaReady)
+            {
+                _resumeAfterDrag = false;
+                if (Timeline.Position >= Timeline.Start && Timeline.Position < Timeline.End - 0.05) { Player.Play(); _playing = true; PlayButton.Content = ""; }
+            }
+        };
 
         Player.MediaOpened += (_, _) =>
         {
@@ -132,6 +150,16 @@ public partial class EditorWindow : Window
         }
         TimeText.Text = $"{Fmt(Timeline.Position)} / {Fmt(Timeline.Duration)}";
         Annotations.Time = Timeline.Position;
+    }
+
+    private double? _scrubTarget;
+    private bool _resumeAfterDrag;
+
+    private void OnScrubFrame(object? sender, EventArgs e)
+    {
+        if (_scrubTarget is not { } t) return;
+        _scrubTarget = null;
+        SeekTo(t);
     }
 
     private void SeekTo(double t)
@@ -580,6 +608,15 @@ public partial class EditorWindow : Window
     }
     internal Point TestPenPoint(Index i, int k) => _ann[i].Points[k];
     internal double TestPosition => Timeline.Position;
+    internal double TestPlayerPosition => Player.Position.TotalSeconds;
+    internal bool TestPlaying => _playing;
+    internal double TestDuration => Timeline.Duration;
+    internal double TestTrimStart => Timeline.Start;
+    internal void TestSetTrim(double s, double e) { Timeline.SetEnd(e); Timeline.SetStart(s); }
+    internal void TestTogglePlay() => TogglePlay();
+    /// <summary>Punkt na osi czasu (ekran) dla czasu t (s).</summary>
+    internal Point TestTimelinePoint(double t) =>
+        Timeline.PointToScreen(new Point(8 + t / Timeline.Duration * Math.Max(1, Timeline.ActualWidth - 16), Timeline.ActualHeight / 2));
     internal bool TestVisibleNow(Index i) => _ann.Count > 0 && _ann[i].VisibleAt(Timeline.Position);
     internal Point TestTextRightHandle(int i) { var b = _ann[i].Bounds(_videoH); return new Point(b.Right, b.Top + b.Height / 2); }
     internal double TestTextWidth(int i) => _ann[i].TextWidth;

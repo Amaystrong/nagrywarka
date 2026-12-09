@@ -17,6 +17,10 @@ public sealed class TrimSlider : Grid
     private readonly Rectangle _track = new() { Fill = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)), RadiusX = 7, RadiusY = 7 };
     private readonly Rectangle _selected = new() { Fill = new SolidColorBrush(Color.FromRgb(0x58, 0x65, 0xF2)), RadiusX = 7, RadiusY = 7 };
     private readonly Rectangle _playhead = new() { Fill = Brushes.White, Width = 2, RadiusX = 1, RadiusY = 1, IsHitTestVisible = false };
+    // główka znacznika – widać, że da się go chwycić i przeciągnąć
+    private readonly Rectangle _playheadKnob = new() { Fill = Brushes.White, Width = 10, Height = 8, RadiusX = 3, RadiusY = 3, IsHitTestVisible = false };
+    private const double GrabZone = 6; // ± px wokół znacznika, w których kursor pokazuje „przeciągnij”
+    private bool _dragging;
     private readonly Thumb _startThumb, _endThumb;
 
     private double _duration = 1, _start, _end = 1, _position;
@@ -25,6 +29,11 @@ public sealed class TrimSlider : Grid
     /// <summary>Użytkownik przeciąga uchwyt – argument to czas, który warto pokazać w podglądzie.</summary>
     public event Action<double>? ScrubRequested;
     public event Action<double>? SeekRequested;
+    /// <summary>Przeciąganie znacznika odtwarzania: start, kolejne pozycje (s), koniec.</summary>
+    public event Action? PlayheadDragStarted;
+    public event Action<double>? PlayheadDragged;
+    public event Action? PlayheadDragEnded;
+    public bool IsDraggingPlayhead => _dragging;
 
     public double Duration
     {
@@ -47,6 +56,7 @@ public sealed class TrimSlider : Grid
         _canvas.Children.Add(_track);
         _canvas.Children.Add(_selected);
         _canvas.Children.Add(_playhead);
+        _canvas.Children.Add(_playheadKnob);
         _canvas.Children.Add(_startThumb);
         _canvas.Children.Add(_endThumb);
         Children.Add(_canvas);
@@ -65,13 +75,41 @@ public sealed class TrimSlider : Grid
             RangeChanged?.Invoke();
             ScrubRequested?.Invoke(_end);
         };
+        // kliknięcie w dowolnym miejscu osi (poza uchwytami przycinania – mają pierwszeństwo) przenosi znacznik
+        // i od razu zaczyna przeciąganie; ruch myszy przewija podgląd na żywo, puszczenie kończy
         _canvas.MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is Thumb || IsInsideThumb(e.OriginalSource as DependencyObject)) return;
-            var t = (e.GetPosition(_canvas).X - Pad) / Scale;
-            SeekRequested?.Invoke(Math.Clamp(t, 0, _duration));
+            _dragging = true;
+            _canvas.CaptureMouse();
+            _canvas.Cursor = Cursors.SizeWE;
+            PlayheadDragStarted?.Invoke();
+            DragTo(e.GetPosition(_canvas).X);
+            e.Handled = true;
+        };
+        _canvas.MouseMove += (_, e) =>
+        {
+            double x = e.GetPosition(_canvas).X;
+            if (_dragging) { DragTo(x); return; }
+            if (e.OriginalSource is Thumb || IsInsideThumb(e.OriginalSource as DependencyObject)) return;
+            _canvas.Cursor = Math.Abs(x - X(_position)) <= GrabZone ? Cursors.SizeWE : Cursors.Hand;
+        };
+        _canvas.MouseLeftButtonUp += (_, e) => { if (_dragging) { _canvas.ReleaseMouseCapture(); e.Handled = true; } };
+        _canvas.LostMouseCapture += (_, _) =>
+        {
+            if (!_dragging) return;
+            _dragging = false;
+            _canvas.Cursor = null;
+            PlayheadDragEnded?.Invoke();
         };
         SizeChanged += (_, _) => Layout();
+    }
+
+    private void DragTo(double x)
+    {
+        var t = Math.Clamp((x - Pad) / Scale, 0, _duration);
+        Position = t;
+        PlayheadDragged?.Invoke(t);
     }
 
     public void SetStart(double t) { _start = Math.Clamp(t, 0, _end - MinLength); Layout(); RangeChanged?.Invoke(); }
@@ -128,5 +166,6 @@ public sealed class TrimSlider : Grid
 
         Canvas.SetLeft(_playhead, X(_position) - 1); Canvas.SetTop(_playhead, 2);
         _playhead.Height = h - 4;
+        Canvas.SetLeft(_playheadKnob, X(_position) - _playheadKnob.Width / 2); Canvas.SetTop(_playheadKnob, 0);
     }
 }
