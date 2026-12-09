@@ -46,13 +46,29 @@ public partial class EditorWindow : Window
         SetStatus(StatusKind.Ready, "Gotowy");
 
         Timeline.RangeChanged += () => { MarkStale(); UpdateRangeText(); };
-        Timeline.ScrubRequested += t => { PausePlayback(); SeekTo(t); };
+        Timeline.ScrubRequested += t =>
+        {
+            // przeciąganie uchwytów przycinania – też bez trzasków z głośników
+            if (!_scrubMuted) { _mutedBeforeScrub = Player.IsMuted; _scrubMuted = true; }
+            Player.IsMuted = true;
+            PausePlayback();
+            SeekTo(t);
+            _unmuteTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _unmuteTimer.Tick -= RestoreScrubMute;
+            _unmuteTimer.Tick += RestoreScrubMute;
+            _unmuteTimer.Stop();
+            _unmuteTimer.Start();
+        };
         Timeline.SeekRequested += t => SeekTo(t);
         // przeciąganie znacznika: pauza na czas przeciągania, podgląd przewijany raz na klatkę ekranu, potem wznowienie
         Timeline.PlayheadDragStarted += () =>
         {
             _resumeAfterDrag = _playing;
             PausePlayback();
+            // bez „strzałów” z głośników przy przewijaniu – podgląd wyciszony na czas przeciągania
+            _unmuteTimer?.Stop();
+            if (!_scrubMuted) { _mutedBeforeScrub = Player.IsMuted; _scrubMuted = true; }
+            Player.IsMuted = true;
             CompositionTarget.Rendering += OnScrubFrame;
         };
         Timeline.PlayheadDragged += t => _scrubTarget = t;
@@ -65,6 +81,12 @@ public partial class EditorWindow : Window
                 _resumeAfterDrag = false;
                 if (Timeline.Position >= Timeline.Start && Timeline.Position < Timeline.End - 0.05) { Player.Play(); _playing = true; PlayButton.Content = ""; }
             }
+            // dźwięk wraca chwilę po ostatnim przewinięciu (żeby i ono było ciche), z poprzednim stanem wyciszenia
+            _unmuteTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _unmuteTimer.Tick -= RestoreScrubMute;
+            _unmuteTimer.Tick += RestoreScrubMute;
+            _unmuteTimer.Stop();
+            _unmuteTimer.Start();
         };
 
         Player.MediaOpened += (_, _) =>
@@ -153,6 +175,16 @@ public partial class EditorWindow : Window
     }
 
     private double? _scrubTarget;
+    private bool _scrubMuted, _mutedBeforeScrub;
+    private System.Windows.Threading.DispatcherTimer? _unmuteTimer;
+
+    private void RestoreScrubMute(object? sender, EventArgs e)
+    {
+        _unmuteTimer?.Stop();
+        if (!_scrubMuted || Timeline.IsDraggingPlayhead) return;
+        _scrubMuted = false;
+        Player.IsMuted = _mutedBeforeScrub;
+    }
     private bool _resumeAfterDrag;
 
     private void OnScrubFrame(object? sender, EventArgs e)
