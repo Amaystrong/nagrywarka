@@ -49,15 +49,9 @@ public partial class EditorWindow : Window
         Timeline.ScrubRequested += t =>
         {
             // przeciąganie uchwytów przycinania – też bez trzasków z głośników
-            if (!_scrubMuted) { _mutedBeforeScrub = Player.IsMuted; _scrubMuted = true; }
-            Player.IsMuted = true;
+            MuteForScrub();
             PausePlayback();
             SeekTo(t);
-            _unmuteTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _unmuteTimer.Tick -= RestoreScrubMute;
-            _unmuteTimer.Tick += RestoreScrubMute;
-            _unmuteTimer.Stop();
-            _unmuteTimer.Start();
         };
         Timeline.SeekRequested += t => SeekTo(t);
         // przeciąganie znacznika: pauza na czas przeciągania, podgląd przewijany raz na klatkę ekranu, potem wznowienie
@@ -66,9 +60,7 @@ public partial class EditorWindow : Window
             _resumeAfterDrag = _playing;
             PausePlayback();
             // bez „strzałów” z głośników przy przewijaniu – podgląd wyciszony na czas przeciągania
-            _unmuteTimer?.Stop();
-            if (!_scrubMuted) { _mutedBeforeScrub = Player.IsMuted; _scrubMuted = true; }
-            Player.IsMuted = true;
+            MuteForScrub();
             CompositionTarget.Rendering += OnScrubFrame;
         };
         Timeline.PlayheadDragged += t => _scrubTarget = t;
@@ -79,14 +71,8 @@ public partial class EditorWindow : Window
             if (_resumeAfterDrag && _mediaReady)
             {
                 _resumeAfterDrag = false;
-                if (Timeline.Position >= Timeline.Start && Timeline.Position < Timeline.End - 0.05) { Player.Play(); _playing = true; PlayButton.Content = ""; }
+                if (Timeline.Position >= Timeline.Start && Timeline.Position < Timeline.End - 0.05) PlayFromTimeline();
             }
-            // dźwięk wraca chwilę po ostatnim przewinięciu (żeby i ono było ciche), z poprzednim stanem wyciszenia
-            _unmuteTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _unmuteTimer.Tick -= RestoreScrubMute;
-            _unmuteTimer.Tick += RestoreScrubMute;
-            _unmuteTimer.Stop();
-            _unmuteTimer.Start();
         };
 
         Player.MediaOpened += (_, _) =>
@@ -175,17 +161,36 @@ public partial class EditorWindow : Window
     }
 
     private double? _scrubTarget;
-    private bool _scrubMuted, _mutedBeforeScrub;
-    private System.Windows.Threading.DispatcherTimer? _unmuteTimer;
+    private bool _scrubMuted, _mutedBeforeScrub, _resumeAfterDrag;
 
-    private void RestoreScrubMute(object? sender, EventArgs e)
+    // UWAGA (przyczyna błędu z 1.6.4): zmiana IsMuted / Volume w WPF MediaElement przy pauzie przestawia podgląd
+    // na pierwszą klatkę filmu. Dlatego wyciszamy tylko na początku przeciągania (potem i tak jest przewinięcie),
+    // a dźwięk przywracamy dopiero tuż przed odtwarzaniem – i od razu ustawiamy pozycję jeszcze raz.
+    private void MuteForScrub()
     {
-        _unmuteTimer?.Stop();
-        if (!_scrubMuted || Timeline.IsDraggingPlayhead) return;
-        _scrubMuted = false;
-        Player.IsMuted = _mutedBeforeScrub;
+        if (_scrubMuted) return;
+        _mutedBeforeScrub = Player.IsMuted;
+        _scrubMuted = true;
+        Player.IsMuted = true;
+        if (_mediaReady) Player.Position = TimeSpan.FromSeconds(Timeline.Position);
     }
-    private bool _resumeAfterDrag;
+
+    private void RestoreSound()
+    {
+        if (!_scrubMuted) return;
+        _scrubMuted = false;
+        Player.IsMuted = _mutedBeforeScrub; // pozycję ustawia PlayFromTimeline() po Play() – inaczej film rusza od 0
+    }
+
+    /// <summary>Odtwarzanie od pozycji znacznika z przywróconym dźwiękiem (kolejność: dźwięk, Play, pozycja – sprawdzona testem).</summary>
+    private void PlayFromTimeline()
+    {
+        RestoreSound();
+        Player.Play();
+        Player.Position = TimeSpan.FromSeconds(Timeline.Position);
+        _playing = true;
+        PlayButton.Content = ""; // pauza
+    }
 
     private void OnScrubFrame(object? sender, EventArgs e)
     {
@@ -209,9 +214,7 @@ public partial class EditorWindow : Window
         if (!_mediaReady) return;
         if (_playing) { PausePlayback(); return; }
         if (Timeline.Position < Timeline.Start || Timeline.Position >= Timeline.End - 0.05) SeekTo(Timeline.Start);
-        Player.Play();
-        _playing = true;
-        PlayButton.Content = ""; // pauza
+        PlayFromTimeline();
     }
 
     private void PausePlayback()
@@ -642,6 +645,21 @@ public partial class EditorWindow : Window
     internal double TestPosition => Timeline.Position;
     internal double TestPlayerPosition => Player.Position.TotalSeconds;
     internal bool TestPlaying => _playing;
+    internal void TestSeek(double t) { PausePlayback(); SeekTo(t); }
+    internal double TestTrimEnd => Timeline.End;
+    internal bool TestMuted => Player.IsMuted;
+    internal void TestSetMuted(bool m) => Player.IsMuted = m;
+    internal void TestSetVolume(double v) => Player.Volume = v;
+    internal string TestMediaState => $"gotowy={_mediaReady}, czas={(Player.NaturalDuration.HasTimeSpan ? Player.NaturalDuration.TimeSpan.TotalSeconds : -1):0.0}, Player.Position={Player.Position.TotalSeconds:0.00}, CanPause={Player.CanPause}";
+    internal void TestDragTrimEnd(double t) => Timeline.TestDragThumb(true, t);
+    internal void TestDragTrimStart(double t) => Timeline.TestDragThumb(false, t);
+    internal void TestDragPlayhead(double t) => Timeline.TestDragPlayhead(t);
+    internal Rect TestPlayerScreenRect()
+    {
+        var a = Player.PointToScreen(new Point(0, 0));
+        var b = Player.PointToScreen(new Point(Player.ActualWidth, Player.ActualHeight));
+        return new Rect(a, b);
+    }
     internal double TestDuration => Timeline.Duration;
     internal double TestTrimStart => Timeline.Start;
     internal void TestSetTrim(double s, double e) { Timeline.SetEnd(e); Timeline.SetStart(s); }

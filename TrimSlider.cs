@@ -105,6 +105,28 @@ public sealed class TrimSlider : Grid
         SizeChanged += (_, _) => Layout();
     }
 
+#if DEBUG
+    // do testów bez prawdziwej myszy – te same zdarzenia, co przy przeciąganiu
+    internal void TestDragThumb(bool end, double t)
+    {
+        var th = end ? _endThumb : _startThumb;
+        double from = end ? _end : _start;
+        th.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+        int steps = 8;
+        for (int k = 0; k < steps; k++)
+            th.RaiseEvent(new DragDeltaEventArgs((t - from) * Scale / steps, 0) { RoutedEvent = Thumb.DragDeltaEvent });
+        th.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+    }
+    internal void TestDragPlayhead(double t)
+    {
+        _dragging = true;
+        PlayheadDragStarted?.Invoke();
+        for (int k = 1; k <= 8; k++) DragTo(X(_position + (t - _position) * k / 8.0));
+        _dragging = false;
+        PlayheadDragEnded?.Invoke();
+    }
+#endif
+
     private void DragTo(double x)
     {
         var t = Math.Clamp((x - Pad) / Scale, 0, _duration);

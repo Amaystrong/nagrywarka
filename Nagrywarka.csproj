@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>Nagrywarka</AssemblyName>
     <RootNamespace>Nagrywarka</RootNamespace>
-    <Version>1.6.4</Version>
+    <Version>1.6.5</Version>
     <ApplicationIcon>Assets\nagrywarka.ico</ApplicationIcon>
     <!-- Pozwala zbudować projekt także poza Windows (CI); uruchomić da się tylko na Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -23,7 +23,7 @@
   <!-- Testy automatyczne (przełączniki test, zrzut; sterowanie myszą i klawiaturą) tylko w kompilacji Debug.
        Instalator i GitHub Actions budują Release – bez tego kodu. -->
   <ItemGroup Condition="'$(Configuration)' != 'Debug'">
-    <Compile Remove="TestReplay.cs;AppTests.cs;TestAudit.cs;TestWindows.cs" />
+    <Compile Remove="TestReplay.cs;AppTests.cs;TestAudit.cs;TestWindows.cs;TestTrim.cs" />
   </ItemGroup>
 
   <!-- WPF wyłącza System.IO z ImplicitUsings (konflikt Path z System.Windows.Shapes) – dodajemy go jawnie. -->
