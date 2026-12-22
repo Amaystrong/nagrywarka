@@ -96,6 +96,21 @@ public partial class App : Application
 #endif
         if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
             _main.Show();
+        LogStartupTime();
+    }
+
+    /// <summary>Czas od uruchomienia procesu do gotowości (ikona w zasobniku, skróty) – w log.txt, do porównań wydajności.</summary>
+    private void LogStartupTime()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                using var self = System.Diagnostics.Process.GetCurrentProcess();
+                Log.Write($"start: {(DateTime.Now - self.StartTime).TotalMilliseconds:0} ms do gotowości");
+            }
+            catch { }
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     /// <summary>

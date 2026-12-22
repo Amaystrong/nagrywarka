@@ -18,6 +18,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- Bez obcojęzycznych zasobów .NET / WPF (cs, de, es, fr… – ok. 200 plików); program jest po polsku. -->
     <SatelliteResourceLanguages>pl</SatelliteResourceLanguages>
+    <!-- ReadyToRun sprawdzone w 1.7.0 (12.2026): start do gotowości w zasobniku 493 ms bez / 548 ms z R2R (mediana z 5),
+         czyli bez zysku (biblioteki .NET i tak są prekompilowane, a nasz plik jest mały) – zostaje wyłączone. -->
+    <PublishReadyToRun>false</PublishReadyToRun>
   </PropertyGroup>
 
   <!-- Testy automatyczne (przełączniki test, zrzut; sterowanie myszą i klawiaturą) tylko w kompilacji Debug.
