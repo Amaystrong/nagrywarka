@@ -127,6 +127,52 @@ public partial class EditorWindow : Window
         };
     }
 
+    // ---- 1.8.0: głośność ścieżek ----
+    private AudioTracks.Layout? _tracks;
+    private double _sysVolBeforeMute = 100, _micVolBeforeMute = 100;
+
+#if DEBUG
+    internal AudioMix? TestMix => CurrentMix();
+#endif
+    /// <summary>Głośności do konwersji; null = nagranie bez osobnych ścieżek (jak w 1.7.6).</summary>
+    private AudioMix? CurrentMix() => _tracks is { HasSeparate: true } t
+        ? new AudioMix(SysVolSlider.Value / 100, MicVolSlider.Value / 100, t.System, t.Mic) : null;
+
+    /// <summary>Pokazuje suwaki tylko dla ścieżek, które są w pliku.</summary>
+    private async Task LoadTracksAsync()
+    {
+        try
+        {
+            var info = _info ?? await MediaInfo.ProbeAsync(_recording);
+            _tracks = info.Tracks;
+            SysVolPanel.Visibility = _tracks.System != null ? Visibility.Visible : Visibility.Collapsed;
+            MicVolPanel.Visibility = _tracks.Mic != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch { _tracks = null; }
+    }
+
+    private void TrackVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsInitialized || SysVolText == null || MicVolText == null) return;
+        SysVolText.Text = $"{SysVolSlider.Value:0} %";
+        MicVolText.Text = $"{MicVolSlider.Value:0} %";
+        SysVolMute.Content = SysVolSlider.Value <= 0 ? "\uE74F" : "\uE767";
+        MicVolMute.Content = MicVolSlider.Value <= 0 ? "\uE74F" : "\uE767";
+        if (_cts == null) MarkStale();
+    }
+
+    private void TrackMute_Click(object sender, RoutedEventArgs e)
+    {
+        bool sys = sender == SysVolMute;
+        var slider = sys ? SysVolSlider : MicVolSlider;
+        if (slider.Value > 0)
+        {
+            if (sys) _sysVolBeforeMute = slider.Value; else _micVolBeforeMute = slider.Value;
+            slider.Value = 0;
+        }
+        else slider.Value = sys ? _sysVolBeforeMute : _micVolBeforeMute;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         try
@@ -155,6 +201,7 @@ public partial class EditorWindow : Window
             }
             Timeline.Duration = duration;
             AnnTrack.Duration = duration;
+            _ = LoadTracksAsync(); // 1.8.0: suwaki głośności, gdy nagranie ma osobne ścieżki
             Log.Write($"edytor: {_recording} czas {duration:0.0}s wideo {_videoW}x{_videoH}; okno {ActualWidth:0}x{ActualHeight:0} stan {WindowState}; DPI {VisualTreeHelper.GetDpi(this).PixelsPerDip:0.##}; podgląd {Annotations.ActualWidth:0}x{Annotations.ActualHeight:0}");
             UpdateRangeText();
         }
@@ -1088,7 +1135,7 @@ public partial class EditorWindow : Window
         var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
-            ExportAnnotations(), CurrentCrop());
+            ExportAnnotations(), CurrentCrop(), CurrentMix());
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>

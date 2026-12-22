@@ -203,6 +203,32 @@
                         <CheckBox x:Name="IncludeAudioBox" Height="32" Margin="2,3,4,3" Click="Option_Changed"
                                   ToolTip="Dźwięk w pliku (Opus 48 kb/s)"/>
                     </StackPanel>
+                    <!-- 1.8.0: głośność osobnych ścieżek – tylko gdy nagranie je ma; ukryte suwaki dla brakującej ścieżki -->
+                    <StackPanel x:Name="SysVolPanel" Visibility="Collapsed">
+                        <TextBlock Text="Dźwięk komputera" Style="{StaticResource OptLabel}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0" Height="32">
+                            <Button x:Name="SysVolMute" Style="{StaticResource IconButton}" Width="32" Height="32" Content="&#xE767;" Click="TrackMute_Click"
+                                    ToolTip="Wycisz / przywróć"/>
+                            <Slider x:Name="SysVolSlider" Width="110" Minimum="0" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                                    VerticalAlignment="Center" Margin="4,0,0,0" ValueChanged="TrackVolume_Changed"
+                                    ToolTip="Głośność w wyniku (100 % = bez zmian). Głośniej niż 100 % – bez przesterowania."/>
+                            <TextBlock x:Name="SysVolText" Text="100 %" Width="44" TextAlignment="Right" VerticalAlignment="Center"
+                                       Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <!-- 1.8.0: głośność osobnych ścieżek – tylko gdy nagranie je ma; ukryte suwaki dla brakującej ścieżki -->
+                    <StackPanel x:Name="MicVolPanel" Visibility="Collapsed">
+                        <TextBlock Text="Mikrofon" Style="{StaticResource OptLabel}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0" Height="32">
+                            <Button x:Name="MicVolMute" Style="{StaticResource IconButton}" Width="32" Height="32" Content="&#xE767;" Click="TrackMute_Click"
+                                    ToolTip="Wycisz / przywróć"/>
+                            <Slider x:Name="MicVolSlider" Width="110" Minimum="0" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                                    VerticalAlignment="Center" Margin="4,0,0,0" ValueChanged="TrackVolume_Changed"
+                                    ToolTip="Głośność w wyniku (100 % = bez zmian). Głośniej niż 100 % – bez przesterowania."/>
+                            <TextBlock x:Name="MicVolText" Text="100 %" Width="44" TextAlignment="Right" VerticalAlignment="Center"
+                                       Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                        </StackPanel>
+                    </StackPanel>
                     <StackPanel>
                         <TextBlock Text="FPS" Style="{StaticResource OptLabel}"/>
                         <ComboBox x:Name="FpsBox" Width="96" SelectionChanged="Option_Changed"/>

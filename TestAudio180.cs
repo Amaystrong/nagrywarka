@@ -125,6 +125,46 @@ public partial class App
                 Check(Math.Abs(o1 - o0 - 1.58) < 0.5, $"jedna ścieżka (mic) 120 %: +{o1 - o0:0.0} dB (≈ +1,6)");
                 var old = await Conv("bez-mix", null);
                 Check(Math.Abs(await ToneDb(old, 300) - d440) < 0.5, "Mix = null daje to samo co 100/100");
+
+                // edytor (poza ekranem, bez aktywacji): suwaki tylko dla istniejących ścieżek, wyciszanie prawdziwym kliknięciem
+                async Task<EditorWindow> Open(string file)
+                {
+                    var session = TempFiles.NewSession();
+                    var copy = Path.Combine(session, "nagranie.mp4");
+                    File.Copy(file, copy, true);
+                    var ed = new EditorWindow(copy, session, AppSettings.Load())
+                    { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000, Top = -30000 };
+                    ed.Show();
+                    await Task.Delay(3000);
+                    return ed;
+                }
+                // bez pytania „usunąć nagranie?” (okno dialogowe nie może się pokazać w teście)
+                void Shut(EditorWindow ed)
+                {
+                    typeof(EditorWindow).GetField("_saved", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(ed, true);
+                    ed.Close();
+                }
+                FrameworkElement F(EditorWindow ed, string n) => (FrameworkElement)ed.FindName(n);
+                var e1 = await Open(rec);
+                Check(F(e1, "SysVolPanel").Visibility == Visibility.Visible && F(e1, "MicVolPanel").Visibility == Visibility.Visible,
+                    "dwie ścieżki: oba suwaki pokazane");
+                var micSlider = (System.Windows.Controls.Slider)F(e1, "MicVolSlider");
+                L($"     klik wycisz mikrofon: {RoutedClick(F(e1, "MicVolMute"))}");
+                Check(micSlider.Value == 0 && e1.TestMix is { MicVolume: 0, SystemVolume: 1 }, $"wyciszenie mikrofonu → {e1.TestMix}");
+                RoutedClick(F(e1, "MicVolMute"));
+                Check(micSlider.Value == 100, $"przywrócenie mikrofonu → {micSlider.Value} %");
+                ((System.Windows.Controls.Slider)F(e1, "SysVolSlider")).Value = 150;
+                Check(((System.Windows.Controls.TextBlock)F(e1, "SysVolText")).Text == "150 %" && e1.TestMix is { SystemVolume: 1.5 }, "suwak 150 % → opis i miks");
+                Shut(e1);
+                var e2 = await Open(one);
+                Check(F(e2, "SysVolPanel").Visibility == Visibility.Collapsed && F(e2, "MicVolPanel").Visibility == Visibility.Visible, "tylko mikrofon: suwak dźwięku komputera ukryty");
+                Shut(e2);
+                var plain = Path.Combine(dir, "stare.mp4"); // nagranie jak z 1.7.6: jedna ścieżka bez tytułu
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", sys, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", plain);
+                var e3 = await Open(plain);
+                Check(F(e3, "SysVolPanel").Visibility == Visibility.Collapsed && F(e3, "MicVolPanel").Visibility == Visibility.Collapsed && e3.TestMix == null,
+                    "nagranie z 1.7.6 / plik z dysku: bez suwaków, konwersja jak dotąd");
+                Shut(e3);
             }
             else
             {
