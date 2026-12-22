@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
@@ -121,6 +121,7 @@ public sealed class ProcessLoopbackCapture : IWaveIn
         audioClient.Start();
         int bpf = WaveFormat.BlockAlign;
         var deadCheck = Stopwatch.StartNew();
+        var sinceData = Stopwatch.StartNew();
         try
         {
             while (!_stop)
@@ -133,12 +134,14 @@ public sealed class ProcessLoopbackCapture : IWaveIn
                     var buf = new byte[frames * bpf];
                     if ((flags & AudioClientBufferFlags.Silent) == 0) Marshal.Copy(data, buf, 0, buf.Length);
                     capture.ReleaseBuffer(frames);
-                    // dane przychodzą „na żywo”: przed nimi ewentualna dziura (cisza)
-                    PadSilence(frames * 1000 / WaveFormat.SampleRate + 20);
+                    // po przerwie (aplikacja milczała) – najpierw brakująca cisza; przy ciągłym graniu bez dopełniania
+                    // (inaczej różnica zegarów karty i komputera dawałaby co jakiś czas krótkie trzaski)
+                    if (sinceData.ElapsedMilliseconds > 100) PadSilence(frames * 1000 / WaveFormat.SampleRate + 20);
+                    sinceData.Restart();
                     _framesOut += frames;
                     DataAvailable?.Invoke(this, new WaveInEventArgs(buf, buf.Length));
                 }
-                PadSilence(); // aplikacja milczy – Windows wtedy nic nie przysyła
+                if (sinceData.ElapsedMilliseconds > 100) PadSilence(); // aplikacja milczy – Windows wtedy nic nie przysyła
                 if (deadCheck.ElapsedMilliseconds > 1000)
                 {
                     deadCheck.Restart();
