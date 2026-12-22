@@ -131,7 +131,7 @@ public partial class EditorWindow : Window
                 _info = await MediaInfo.ProbeAsync(_recording);
                 duration = _info.Duration;
                 _videoW = _info.Width; _videoH = _info.Height;
-                Annotations.VideoSize = new Size(_videoW, _videoH);
+                Annotations.VideoSize = new Size(_videoW, _videoH); Crop.VideoSize = Annotations.VideoSize;
                 if (!_info.HasAudio) IncludeAudioBox.ToolTip = "Ten film nie ma dźwięku.";
                 AppendLog($"Plik: {Path.GetFileName(_recording)} – {_info.Codec}, {_info.Width}×{_info.Height}" +
                     (_info.Rotation != 0 ? $", obrót {_info.Rotation}°" : "") + (_info.VariableFps ? ", zmienny FPS" : $", {_info.Fps:0.##} FPS") +
@@ -143,7 +143,7 @@ public partial class EditorWindow : Window
                 if (await FFmpeg.GetVideoSizeAsync(_recording) is { } size)
                 {
                     _videoW = size.W; _videoH = size.H;
-                    Annotations.VideoSize = new Size(size.W, size.H);
+                    Annotations.VideoSize = new Size(size.W, size.H); Crop.VideoSize = Annotations.VideoSize;
                 }
             }
             Timeline.Duration = duration;
@@ -262,6 +262,9 @@ public partial class EditorWindow : Window
         if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { Undo(); e.Handled = true; return; }
         switch (e.Key)
         {
+            case Key.C when Keyboard.Modifiers == ModifierKeys.None: SetCropMode(!Crop.Active); e.Handled = true; break;
+            case Key.Enter when Crop.Active: SetCropMode(false); e.Handled = true; break;
+            case Key.Escape when Crop.Active: SetCropMode(false); e.Handled = true; break;
             case Key.Delete: DeleteSelected(); e.Handled = true; break;
             case Key.Escape when Annotations.Tool != null: SetTool(null); e.Handled = true; break;
             case Key.V when Keyboard.Modifiers == ModifierKeys.None: SetTool(null); e.Handled = true; break;
@@ -329,7 +332,7 @@ public partial class EditorWindow : Window
         BuildDrawToolbar();
     }
 
-    private RegionSelector.BarToggle? _toolText, _bgToggle, _toolPen;
+    private RegionSelector.BarToggle? _toolText, _bgToggle, _toolPen, _toolCrop;
     private ComboBox? _fontBox;
 
     private void BuildDrawToolbar()
@@ -351,6 +354,12 @@ public partial class EditorWindow : Window
         DrawToolbar.Children.Add(_toolArrow);
         DrawToolbar.Children.Add(_toolBox);
         DrawToolbar.Children.Add(_toolText);
+        // kadrowanie: osobny tryb (rysunki zostają na swoim miejscu – kadr obejmuje je tak jak obraz)
+        _toolCrop = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolCrop.Click += (_, _) => SetCropMode(!Crop.Active);
+        DrawToolbar.Children.Add(_toolCrop);
+        Crop.CropChanged += () => { MarkStale(); UpdateCropToggle(); };
+        UpdateCropToggle();
         DrawToolbar.Children.Add(Separator());
 
         foreach (var (name, color) in DrawColors)
@@ -799,8 +808,28 @@ public partial class EditorWindow : Window
         Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
     };
 
+    private void SetCropMode(bool on)
+    {
+        if (on) { PausePlayback(); if (_editing != null) EndTextEdit(true); }
+        Crop.Active = on;
+        UpdateCropToggle();
+        SetStatus(StatusKind.Info, on ? "Kadrowanie: przeciągnij ramkę albo jej rogi; dwuklik = cały obraz; Enter / C = gotowe." : "Gotowy");
+    }
+
+    private void UpdateCropToggle()
+    {
+        var c = Crop.Crop;
+        _toolCrop?.Set("\uE7A8", Crop.Active || c != null,
+            c is { } r ? $"Kadruj (C) – teraz {(int)r.Width} × {(int)r.Height}; dwuklik w trybie kadrowania przywraca cały obraz" : "Kadruj (C) – zostaw tylko fragment obrazu");
+    }
+
+    /// <summary>Kadr do konwersji (parzyste wymiary) albo null.</summary>
+    private CropRect? CurrentCrop() =>
+        Crop.Crop is { } r ? new CropRect((int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height)).Normalized(_videoW, _videoH) : null;
+
     private void SetTool(AnnotationKind? tool)
     {
+        if (Crop.Active) SetCropMode(false);
         Annotations.Tool = tool;
         _toolSelect?.Set("\uE8B0", tool == null, "Zaznacz (V) – wybieranie i przesuwanie rysunków");
         _toolArrow?.Set("\uE72A", tool == AnnotationKind.Arrow, "Strzałka (A) – przeciągnij na podglądzie");
@@ -990,7 +1019,7 @@ public partial class EditorWindow : Window
         var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
-            ExportAnnotations());
+            ExportAnnotations(), CurrentCrop());
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>

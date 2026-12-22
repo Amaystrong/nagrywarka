@@ -41,6 +41,7 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"
                                    Text="Podgląd niedostępny w tym systemie, ale przycinanie i konwersja działają normalnie."/>
                         <local:AnnotationLayer x:Name="Annotations"/>
+                        <local:CropLayer x:Name="Crop"/>
                         <Canvas x:Name="TextEditCanvas">
                             <TextBox x:Name="TextEditor" Visibility="Collapsed" MinWidth="160" AcceptsReturn="False" FontSize="18"
                                      Background="Transparent" Foreground="White" BorderBrush="#99FFFFFF" Padding="0" CaretBrush="White"
