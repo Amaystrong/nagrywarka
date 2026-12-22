@@ -145,6 +145,7 @@ public partial class App : Application
         if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
             _main.Show();
         LogStartupTime();
+        FFmpeg.ProbeEncodersInBackground();
     }
 
     /// <summary>Czas od uruchomienia procesu do gotowości (ikona w zasobniku, skróty) – w log.txt, do porównań wydajności.</summary>

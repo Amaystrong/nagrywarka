@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DarkWindow.Apply(this, resizable: false);
+        // równoległe części: o jedną sesję kodera mniej, gdy w tle nagrywa powtórka albo trwa nagranie
+        VideoConverter.IsCaptureActive = () => _replay?.Running == true || _stopTcs != null;
         WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current}"; // numer wersji w tytule
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         FillControls();

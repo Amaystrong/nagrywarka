@@ -108,7 +108,7 @@ public partial class EditorWindow : Window
         // w wąskim oknie karty celu w dwóch rzędach (3 + 2) – napisy się nie ucinają
         SizeChanged += (_, _) => CardsGrid.Columns = ActualWidth < 900 ? 3 : 5;
         RecentFiles.Changed += UpdateCopyLast;
-        Closed += (_, _) => RecentFiles.Changed -= UpdateCopyLast;
+        Closed += (_, _) => { RecentFiles.Changed -= UpdateCopyLast; _factorCts?.Cancel(); _factorTimer?.Stop(); };
         Loaded += (_, _) => UpdateCopyLast();
         Activated += (_, _) =>
         {
@@ -1093,7 +1093,7 @@ public partial class EditorWindow : Window
         var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
-            ExportAnnotations(), CurrentCrop());
+            ExportAnnotations(), CurrentCrop(), _factorKey == FactorKey() ? _factor : null);
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>
@@ -1330,17 +1330,60 @@ public partial class EditorWindow : Window
         if (srcW <= 0 || srcH <= 0) return "";
         bool audio = _settings.IncludeAudio && (_info?.HasAudio ?? true);
         var mode = EffectiveSplitMode();
-        int parts = VideoConverter.PartsFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio, mode);
-        var p = VideoConverter.PlanFor(srcW, srcH, len / parts, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio);
+        // 1.7.7: próbka ruchu w tle (ta sama, której potem użyje konwersja – szacunek i wynik liczone z tego samego mnożnika)
+        bool sampling = false;
+        double factor = 1;
+        if (window != null && len >= MotionSampler.MinSeconds)
+        {
+            if (_factorKey == FactorKey()) factor = _factor ?? 1;
+            else { ScheduleSample(); sampling = true; }
+        }
+        int parts = VideoConverter.PartsFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio, mode, factor);
+        var p = VideoConverter.PlanFor(srcW, srcH, len / parts, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio, factor);
         // przełącznik tylko, gdy jeden plik coś traci albo podział już działa
-        var single = VideoConverter.PlanFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio);
+        var single = VideoConverter.PlanFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio, factor);
         bool loses = window != null && (single.Height < single.CapHeight || (_settings.Fps == "auto" && single.Fps < 30));
         SplitPanel.Visibility = window != null && (loses || parts > 1 || _splitOverride != null) ? Visibility.Visible : Visibility.Collapsed;
         bool wasLoading = _loadingUi; // PlanText bywa wołane w trakcie wypełniania pól – nie wolno wtedy zdjąć blokady
         _loadingUi = true; SplitBox.IsChecked = parts > 1; _loadingUi = wasLoading;
         string fpsTxt = p.Fps.ToString("0.#", CultureInfo.CurrentCulture);
         var what = parts == 1 ? "1 plik" : $"{parts} części po ~{FmtPart(len / parts / _settings.Speed)}";
-        return $"szacunkowo: {what} · {p.Height}p · {fpsTxt} kl./s";
+        return $"szacunkowo: {what} · {p.Height}p · {fpsTxt} kl./s" + (sampling ? " · sprawdzam obraz…" : "");
+    }
+
+    private double? _factor;
+    private string? _factorKey, _factorPending;
+    private DispatcherTimer? _factorTimer;
+    private CancellationTokenSource? _factorCts;
+
+    /// <summary>Od czego zależy próbka: plik, zakres, przyspieszenie, kodek, kadr.</summary>
+    private string FactorKey() =>
+        FormattableString.Invariant($"{Timeline.Start:0.0}|{Timeline.End:0.0}|{_settings.Speed}|{_settings.Codec}|{CurrentCrop()}");
+
+    /// <summary>Próbka po 0,8 s spokoju (przesuwanie suwaków nie odpala jej co chwilę); w trakcie konwersji – nie.</summary>
+    private void ScheduleSample()
+    {
+        var key = FactorKey();
+        if (_factorPending == key) return;
+        _factorPending = key;
+        _factorCts?.Cancel();
+        _factorTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(800), DispatcherPriority.Background, async (_, _) =>
+        {
+            _factorTimer!.Stop();
+            if (_cts != null || !IsLoaded) { _factorPending = null; return; }
+            var k = FactorKey();
+            var cts = _factorCts = new CancellationTokenSource();
+            var req = new ConvertRequest(_recording, "", Timeline.Start, Timeline.End, _settings.Target, _settings.Codec,
+                false, _settings.Fps, _settings.MaxHeight, _settings.Speed, null, null, CurrentCrop());
+            double? f = null;
+            try { f = await Task.Run(() => MotionSampler.FactorAsync(req, cts.Token)); }
+            catch (OperationCanceledException) { return; }
+            if (cts.IsCancellationRequested || !IsLoaded) return;
+            _factor = f ?? 1; _factorKey = k; _factorPending = null;
+            if (FactorKey() == k) UpdateRangeText();
+        }, Dispatcher);
+        _factorTimer.Stop();
+        _factorTimer.Start();
     }
 
     private void Split_Click(object sender, RoutedEventArgs e)

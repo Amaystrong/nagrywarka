@@ -63,6 +63,7 @@ public sealed class Toast : Window
         };
         var text = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 300 };
         text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (subtitle.Length > 60) _timer.Interval = TimeSpan.FromSeconds(7); // dłuższa podpowiedź – więcej czasu na przeczytanie
         text.Children.Add(new TextBlock { Text = subtitle, FontSize = 12, Foreground = (Brush)res["SubtextBrush"], Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
 
         var row = new DockPanel();

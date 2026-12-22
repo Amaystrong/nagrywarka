@@ -27,6 +27,16 @@ public static class CatboxUploader
         }
     }
 
+    /// <summary>Do log.txt: typ, rozmiar i wymiary wysłanego pliku (bez nazwy i ścieżki).</summary>
+    private static async Task<string> DescribeAsync(string file)
+    {
+        string ext = Path.GetExtension(file).TrimStart('.').ToUpperInvariant();
+        string size = File.Exists(file) ? $"{new FileInfo(file).Length / 1e6:0.00} MB" : "?";
+        string dim = "";
+        try { if (await FFmpeg.GetVideoSizeAsync(file) is { } d) dim = $", {d.W}×{d.H}"; } catch { }
+        return $"{ext} {size}{dim}";
+    }
+
     /// <summary>Sprawdza, czy plik można wysłać. null = można, inaczej komunikat po polsku.</summary>
     public static string? CheckFile(string file)
     {
@@ -149,8 +159,11 @@ public static class CatboxUploader
             try { Clipboard.SetText(textLinks); break; }
             catch (System.Runtime.InteropServices.COMException) when (attempt < 10) { await Task.Delay(50); }
         }
-        Toast.Show(owner, true, links.Count == 1 ? "Link w schowku" : $"{links.Count} linki w schowku", links[0]);
-        Log.Write($"catbox: wysłano {links.Count} plik(i)");
+        // 1.7.7: Discord nie pokazuje podglądu GIF-a / WebP z linku do Catboxa – krótka podpowiedź w tym samym dymku
+        bool anim = files.Any(f => Path.GetExtension(f).ToLowerInvariant() is ".gif" or ".webp");
+        Toast.Show(owner, true, links.Count == 1 ? "Link skopiowany" : $"{links.Count} linki skopiowane",
+            anim ? "Discord może nie pokazać podglądu GIF-a z linku – żeby odtwarzał się sam, wklej go jako plik." : links[0]);
+        foreach (var f in files) Log.Write($"catbox: wysłano {await DescribeAsync(f)}");
         return links;
     }
 

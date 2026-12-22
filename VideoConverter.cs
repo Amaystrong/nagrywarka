@@ -18,7 +18,9 @@ public sealed record ConvertRequest(
     /// <summary>Rysunki do wtopienia (PNG w rozdzielczości źródła + czasy na osi źródła).</summary>
     IReadOnlyList<OverlayImage>? Overlays = null,
     /// <summary>Kadr w pikselach obrazu źródła (po obrocie) – null = cały obraz.</summary>
-    CropRect? Crop = null);
+    CropRect? Crop = null,
+    /// <summary>Mnożnik progu ostrości z próbki ruchu (1.7.7); null = jeszcze nie zmierzony (konwersja zmierzy sama).</summary>
+    double? ContentFactor = null);
 
 /// <summary>Prostokąt kadru w pikselach źródła.</summary>
 public sealed record CropRect(int X, int Y, int W, int H)
@@ -81,54 +83,111 @@ public static class VideoConverter
     public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct, bool allowSplit = true)
         => await ConvertSplitAsync(req, progress, ct, allowSplit ? SplitMode.Auto : SplitMode.Off);
 
+    /// <summary>Ile części kodować naraz (1 = po kolei, jak w 1.7.6).</summary>
+    internal static int ParallelParts = 1;
+
+    /// <summary>Czy w tle nagrywa powtórka / nagranie (wtedy mniej równoległych sesji kodera). Ustawiane przez okno główne.</summary>
+    public static Func<bool>? IsCaptureActive;
+
     public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct, SplitMode mode)
     {
         int parts = 1;
         try
         {
-            if (mode != SplitMode.Off && req.Window != null)
+            if (req.Window != null)
             {
                 var info = await MediaInfo.ProbeAsync(req.Input, ct);
-                parts = PartsFor(req.Crop?.W ?? info.Width, req.Crop?.H ?? info.Height, req.TrimEnd - req.TrimStart, req.Speed, req.Fps,
-                    req.MaxHeight, req.Codec, req.Window, req.IncludeAudio && info.HasAudio, mode);
+                // próbka ruchu raz dla całego klipu (części dziedziczą wynik); krótkie klipy – bez próbki, reguły jak w 1.7.6
+                if (req.ContentFactor == null)
+                {
+                    progress.Report(new ConvertProgress("Próbka ruchu…"));
+                    var f = await MotionSampler.FactorAsync(req, ct);
+                    req = req with { ContentFactor = f ?? 1 };
+                    progress.Report(new ConvertProgress(f is { } ff
+                        ? $"Próbka ruchu: {MotionSampler.Describe(ff)} (mnożnik progu ostrości {ff.ToString("0.00", CultureInfo.InvariantCulture)})."
+                        : "Próbka ruchu pominięta (krótki klip) – reguły jak dotąd.", null, true));
+                }
+                if (mode != SplitMode.Off)
+                    parts = PartsFor(req.Crop?.W ?? info.Width, req.Crop?.H ?? info.Height, req.TrimEnd - req.TrimStart, req.Speed, req.Fps,
+                        req.MaxHeight, req.Codec, req.Window, req.IncludeAudio && info.HasAudio, mode, req.ContentFactor ?? 1);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { }
         if (parts <= 1) return new List<ConvertResult> { await ConvertAsync(req, progress, ct) };
 
-        progress.Report(new ConvertProgress($"Film jest za długi na jeden plik w dobrej jakości – dzielę go na {parts} części (każda w limicie).", null, true));
-        var results = new List<ConvertResult>();
+        // Części po kolei. Równoległe kodowanie (1.7.7, wersja robocza) zmierzone na NVENC: 3 naraz 5,7 s kontra po kolei 6,1 s –
+        // koder karty jest już w pełni zajęty jedną sesją, więc zysku brak, a rośnie zużycie pamięci karty i ryzyko błędów.
+        // Furtka zostaje (ParallelParts) na sprzęt z kilkoma koderami.
+        int parallel = Math.Clamp(ParallelParts, 1, parts);
+        if (IsCaptureActive?.Invoke() == true) parallel = Math.Max(1, parallel - 1);
+        progress.Report(new ConvertProgress($"Film jest za długi na jeden plik w dobrej jakości – dzielę go na {parts} części (każda w limicie)" +
+            (parallel > 1 ? $", kodowanie po {parallel} naraz." : "."), null, true));
+
         double len = (req.TrimEnd - req.TrimStart) / parts;
         var dir = Path.GetDirectoryName(req.Output)!;
         var name = Path.GetFileNameWithoutExtension(req.Output);
         var ext = Path.GetExtension(req.Output);
-        for (int i = 0; i < parts; i++)
+        var reqs = Enumerable.Range(0, parts).Select(i => req with
         {
-            ct.ThrowIfCancellationRequested();
-            var partReq = req with
+            TrimStart = req.TrimStart + i * len,
+            TrimEnd = i == parts - 1 ? req.TrimEnd : req.TrimStart + (i + 1) * len,
+            Output = Path.Combine(dir, $"{name}_cz{i + 1}{ext}"),
+        }).ToArray();
+        var results = new ConvertResult?[parts];
+        var pct = new double[parts];
+        var gate = new object();
+        IProgress<ConvertProgress> PartProgress(int n) => new SyncProgress<ConvertProgress>(p =>
+        {
+            double overall;
+            lock (gate) { if (p.Percent is { } pc) pct[n] = pc; overall = pct.Sum() / parts; }
+            progress.Report(p with
             {
-                TrimStart = req.TrimStart + i * len,
-                TrimEnd = i == parts - 1 ? req.TrimEnd : req.TrimStart + (i + 1) * len,
-                Output = Path.Combine(dir, $"{name}_cz{i + 1}{ext}"),
-            };
-            int n = i;
-            var partProgress = new Progress<ConvertProgress>(p =>
-                progress.Report(p with
-                {
-                    Message = p.IsLogLine ? p.Message : $"Część {n + 1}/{parts}: {p.Message}",
-                    Percent = p.Percent is { } pc ? (n * 100 + pc) / parts : null,
-                }));
-            progress.Report(new ConvertProgress($"--- Część {i + 1}/{parts}: {FFmpeg.Inv(partReq.TrimStart, "0.0")}–{FFmpeg.Inv(partReq.TrimEnd, "0.0")} s", null, true));
-            results.Add(await ConvertAsync(partReq, partProgress, ct));
+                Message = p.IsLogLine ? (p.Message.StartsWith("[Próba ") ? $"[Część {n + 1}] " + p.Message : p.Message) : $"Część {n + 1}/{parts}: {p.Message}",
+                Percent = p.Percent != null ? overall : null,
+            });
+        });
+
+        async Task RunAsync(int i)
+        {
+            progress.Report(new ConvertProgress($"--- Część {i + 1}/{parts}: {FFmpeg.Inv(reqs[i].TrimStart, "0.0")}–{FFmpeg.Inv(reqs[i].TrimEnd, "0.0")} s", null, true));
+            results[i] = await ConvertAsync(reqs[i], PartProgress(i), ct);
         }
-        return results;
+
+        var failed = new List<int>();
+        using (var sem = new SemaphoreSlim(parallel))
+        {
+            var tasks = Enumerable.Range(0, parts).Select(async i =>
+            {
+                await sem.WaitAsync(ct);
+                try { await RunAsync(i); }
+                catch (Exception ex) when (ex is not OperationCanceledException && parallel > 1)
+                {
+                    // np. brak wolnej sesji kodera / pamięci karty – ta część pójdzie jeszcze raz, już sama
+                    lock (failed) failed.Add(i);
+                    progress.Report(new ConvertProgress($"    Część {i + 1}: równoległe kodowanie nie wyszło ({ex.Message.Split('\n')[0]}) – powtórzę ją osobno.", null, true));
+                }
+                finally { sem.Release(); }
+            }).ToArray();
+            await Task.WhenAll(tasks);
+        }
+        foreach (var i in failed.OrderBy(x => x)) await RunAsync(i);
+        return results.Select(r => r!).ToList();
+    }
+
+    /// <summary>Progress bez przechodzenia przez wątek UI (raport z równoległych części trafia od razu do nadrzędnego).</summary>
+    private sealed class SyncProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _a;
+        public SyncProgress(Action<T> a) => _a = a;
+        public void Report(T value) => _a(value);
     }
 
     public static async Task<ConvertResult> ConvertAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
     {
         var plan = await PrepareAsync(req, progress, ct);
         var window = req.Window;
-        var work = Path.Combine(Path.GetDirectoryName(req.Output)!, "praca.mp4");
+        // osobny plik roboczy dla każdego wyniku (części mogą się kodować równolegle)
+        var work = Path.Combine(Path.GetDirectoryName(req.Output)!, Path.GetFileNameWithoutExtension(req.Output) + ".praca.mp4");
 
         if (window == null)
         {
@@ -145,6 +204,58 @@ public static class VideoConverter
         int? prevRate = null;
         long? prevSize = null;
         long size = 0;
+        int? bigRate = null; long? bigSize = null; // poprzednia za duża próba (wykrywanie „bitrate w dół, a plik prawie ten sam”)
+        // 1.7.7: przedział bitrate przy obecnym CQ – za duży (hi) / za mały (lo); kolejna próba w połowie zamiast skakania
+        // tam i z powrotem (koder zaokrągla, w 1.7.6 potrafiło to oscylować 12 prób); najlepszy mieszczący się wynik jest zachowany
+        int? hiRate = null, loRate = null;
+        long bestSize = -1;
+        var bestFile = work + ".najlepszy.mp4";
+        bool KeepBest()
+        {
+            if (size <= safe && size > bestSize) { File.Copy(work, bestFile, true); bestSize = size; }
+            return true;
+        }
+        void UseBest()
+        {
+            if (bestSize > size || (size > safe && bestSize > 0)) { File.Copy(bestFile, work, true); size = bestSize; }
+        }
+        bool Converged() => hiRate is { } h && loRate is { } l && h - l <= Math.Max(2, l / 100);
+
+        // 1.7.7: krótka próbka (3 s ze środka) w ustawieniach pierwszej próby – lepszy start pętli, rzadziej druga próba.
+        //  - obraz łatwy (koder nie dobija do limitu bitrate): od razu najwyższa jakość (stara pętla i tak by tam doszła w 2. próbie),
+        //  - limit wiąże, ale koder zostaje pod nim: bitrate startowy trochę wyżej (połowa zmierzonego niedoboru).
+        // Pętla poniżej zostaje bez zmian jako zabezpieczenie – plik zawsze ląduje w limicie.
+        if (plan.UsesCq && req.TrimEnd - req.TrimStart >= MotionSampler.MinSeconds)
+        {
+            try
+            {
+                double mid = (req.TrimStart + req.TrimEnd) / 2;
+                var sampleReq = req with { TrimStart = mid - 1.5 * req.Speed, TrimEnd = mid + 1.5 * req.Speed };
+                var samplePlan = new Plan
+                {
+                    Encoder = plan.Encoder, Kind = plan.Kind, Fallbacks = new(), FpsText = plan.FpsText, Gop = plan.Gop,
+                    Height = plan.Height, EffectiveDuration = 3, Audio = plan.Audio,
+                };
+                var sampleFile = work + ".probka.mp4";
+                long sz = await EncodeAsync(sampleReq, samplePlan, cq, rate, sampleFile, new Progress<ConvertProgress>(), 0, ct);
+                try { File.Delete(sampleFile); } catch { }
+                double kbps = sz * 8 / 3.0 / 1000;
+                double ratio = kbps / (rate + (plan.Audio ? AudioK : 0));
+                if (ratio < 0.85 && plan.UsesCq)
+                {
+                    cq = MinCq;
+                    progress.Report(new ConvertProgress($"Próbka: obraz łatwo się kompresuje ({kbps:0} kb/s przy limicie {rate} kb/s) – od razu najwyższa jakość (CQ/CRF {cq}).", null, true));
+                }
+                else if (ratio < 1.0)
+                {
+                    int next = (int)Math.Min(rate * 1.08, rate * (1 + (1 / ratio - 1) * 0.5));
+                    progress.Report(new ConvertProgress($"Próbka: koder zostaje pod limitem ({ratio:P0}) – bitrate startowy {rate} → {next} kb/s.", null, true));
+                    rate = Math.Clamp(next, MinRate, MaxRate);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { progress.Report(new ConvertProgress("Próbka bitrate pominięta: " + ex.Message.Split('\n')[0], null, true)); }
+        }
 
         progress.Report(new ConvertProgress(
             $"Cel: {Mb(target)} MB (zakres {Mb(low)}–{Mb(safe)} MB) · {req.Codec} przez {plan.Encoder}" +
@@ -157,16 +268,29 @@ public static class VideoConverter
             progress.Report(new ConvertProgress($"[Próba {iter}/{MaxIterations}] CQ/CRF: {cq}  bitrate: {rate} kb/s", 0, true));
             size = await EncodeWithFallbackAsync(req, plan, cq, rate, work, progress, iter, ct);
             progress.Report(new ConvertProgress($"    Wynik: {Mb(size)} MB", null, true));
+            KeepBest();
 
             if (size > safe)
             {
                 // TOO_BIG
+                hiRate = rate;
+                // koder skacze (np. 19,6 MB → 21,3 MB przy +0,5 % bitrate): mieszczący się wynik ≥ 93 % celu wystarczy
+                if (bestSize > 0 && (iter >= MaxIterations || Converged() || bestSize >= target * 0.93))
+                {
+                    progress.Report(new ConvertProgress($"    Zostaje najlepsza mieszcząca się próba ({Mb(bestSize)} MB).", null, true));
+                    UseBest(); break;
+                }
                 if (iter >= MaxIterations) throw new InvalidOperationException(
                     $"Po {MaxIterations} próbach nie udało się zmieścić w {Mb(safe)} MB (ostatni wynik {Mb(size)} MB).");
                 int next = (int)Math.Floor(rate * (target / (double)size));
+                if (loRate is { } lo0 && next <= lo0) next = (lo0 + rate) / 2; // w połowie przedziału
                 if (next >= rate) next = rate - 1;
                 if (next < MinRate) next = MinRate;
-                if (next < rate)
+                // 1.7.7: koder nie słucha obniżki bitrate (plik zmalał < 1 % przy obniżce ≥ 3 %) – zamiast kolejnych drobnych
+                // obniżek od razu niższa jakość (wyższe CQ). W 1.7.6 kończyło się to czasem błędem po 12 próbach.
+                bool stuck = bigRate is { } br && bigSize is { } bs && rate < br && (br - rate) / (double)br >= 0.03 && (bs - size) / (double)bs < 0.01;
+                bigRate = rate; bigSize = size;
+                if (next < rate && !(stuck && plan.UsesCq && cq < MaxCq))
                 {
                     progress.Report(new ConvertProgress("    Plik za duży – zmniejszam bitrate.", null, true));
                     rate = next;
@@ -175,16 +299,17 @@ public static class VideoConverter
                 if (cq >= MaxCq || !plan.UsesCq) throw new InvalidOperationException(
                     $"Film nie mieści się w {Mb(limit)} MB nawet przy minimalnym bitrate i CQ {cq}.\n" +
                     "Zmniejsz FPS lub rozdzielczość, wyłącz dźwięk, przyspiesz film albo przytnij go bardziej.");
+                if (stuck) progress.Report(new ConvertProgress("    Obniżka bitrate nic nie daje – zmniejszam jakość (CQ/CRF +2).", null, true));
                 cq += 2;
-                rate = StartRate(target, plan);
-                prevRate = null; prevSize = null;
+                if (!stuck) rate = StartRate(target, plan);
+                prevRate = null; prevSize = null; bigRate = null; bigSize = null; hiRate = null; loRate = null;
                 continue;
             }
 
             if (size >= low) break; // DONE – w zakresie
 
             // TOO_SMALL
-            if (iter >= MaxIterations) break; // mieści się w limicie, więc w przeciwieństwie do .bat traktujemy to jako sukces
+            if (iter >= MaxIterations) { UseBest(); break; } // mieści się w limicie, więc w przeciwieństwie do .bat traktujemy to jako sukces
             double usedKbps = size * 8 / plan.EffectiveDuration / 1000;
             // Czy enkoder w ogóle dobił do limitu bitrate? Nagrania ekranu (statyczne) zwykle nie – wtedy podnoszenie
             // bitrate nic nie daje, a .bat robił przez to nawet 12 wolnych prób.
@@ -193,9 +318,16 @@ public static class VideoConverter
                          (rate - r0) / (double)r0 >= 0.05 && (size - s0) / (double)s0 < 0.005;
             if (capBinding && !stall && rate < MaxRate)
             {
+                loRate = rate;
+                if (Converged())
+                {
+                    progress.Report(new ConvertProgress("    Bliżej celu się nie da (koder zaokrągla) – zostaje najlepsza próba.", null, true));
+                    UseBest(); break;
+                }
                 prevRate = rate; prevSize = size;
                 int next = (int)Math.Ceiling(rate * (target / (double)size));
                 if (next <= rate) next = rate + 1;
+                if (hiRate is { } hi0 && next >= hi0) next = (rate + hi0) / 2; // w połowie przedziału
                 if (next > MaxRate) next = MaxRate;
                 progress.Report(new ConvertProgress("    Plik za mały – zwiększam bitrate.", null, true));
                 rate = next;
@@ -203,11 +335,12 @@ public static class VideoConverter
             }
             // MORE_QUALITY: enkoder nie wykorzystał nawet limitu bitrate -> jedna ostatnia próba w najwyższej jakości i koniec
             if (cq <= MinCq || !plan.UsesCq) break; // AMF/QSV kodują tylko po bitrate – wyższa jakość nic nie da
-            cq = MinCq;
+            cq = MinCq; hiRate = null; loRate = null;
             progress.Report(new ConvertProgress($"    Film łatwo się kompresuje ({Mb(size)} MB) – ostatnia próba w najwyższej jakości (CQ/CRF {cq}).", null, true));
             prevRate = null; prevSize = null;
         }
 
+        try { File.Delete(bestFile); } catch { }
         return Finish(work, req, plan, cq);
     }
 
@@ -249,19 +382,8 @@ public static class VideoConverter
 
         var duration = Math.Max(0.1, req.TrimEnd - req.TrimStart);
 
-        // FPS – "auto" liczone jak w .bat na podstawie czasu źródła
-        string fps; int gop;
-        switch (req.Fps)
-        {
-            case "auto":
-                (fps, gop) = duration <= 120 ? ("30", 60) : duration <= 240 ? ("15", 30) : duration <= 360 ? ("10", 20)
-                           : duration <= 600 ? ("7.5", 15) : ("5", 10);
-                break;
-            default:
-                fps = req.Fps;
-                gop = (int)Math.Round(double.Parse(fps, CultureInfo.InvariantCulture) * 2);
-                break;
-        }
+        // FPS – "auto" wg długości (AutoFps); w limicie poniżej PlanFor może podnieść płynność, gdy nie kosztuje ostrości
+        double fpsValue = AutoFps(req.Fps, duration);
 
         // Rozdzielczość: 0 = oryginalna, -1 = auto (jak w .bat), inaczej maks. wysokość
         int? height = req.MaxHeight switch
@@ -280,10 +402,14 @@ public static class VideoConverter
             {
                 var info = await MediaInfo.ProbeAsync(req.Input, ct);
                 int srcH = req.Crop?.H ?? info.Height, srcW = req.Crop?.W ?? info.Width;
-                double fpsNum = double.Parse(fps, CultureInfo.InvariantCulture);
                 double kbps = EstimateVideoKbps(req.Window, duration / req.Speed, hasAudio);
                 int capH = Math.Min(height ?? srcH, srcH);
-                int smart = SmartHeight(srcW, srcH, capH, kbps, fpsNum, req.Codec);
+                // ten sam kod co szacunek w edytorze
+                var p = PlanFor(srcW, srcH, duration, req.Speed, req.Fps, req.MaxHeight, req.Codec, req.Window, hasAudio, req.ContentFactor ?? 1);
+                int smart = p.Height;
+                if (p.Fps > fpsValue)
+                    progress.Report(new ConvertProgress($"Płynność podniesiona do {FFmpeg.Inv(p.Fps)} kl./s – limit wystarcza bez utraty rozdzielczości.", null, true));
+                fpsValue = p.Fps;
                 if (smart < capH)
                 {
                     progress.Report(new ConvertProgress($"Rozdzielczość zmniejszona automatycznie do {smart}p – przy {kbps:0} kb/s na {capH}p obraz byłby rozmyty.", null, true));
@@ -293,6 +419,8 @@ public static class VideoConverter
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
 
+        string fps = FFmpeg.Inv(fpsValue, "0.###");
+        int gop = (int)Math.Round(fpsValue * 2);
         return new Plan
         {
             Encoder = encoder,
@@ -312,10 +440,10 @@ public static class VideoConverter
     private static readonly int[] StandardHeights = { 2160, 1440, 1200, 1080, 900, 720, 600, 540, 480, 360 };
 
     /// <summary>Największa wysokość (≤ capH), przy której na piksel wypada dość danych; najmniej 360p.</summary>
-    internal static int SmartHeight(int srcW, int srcH, int capH, double videoKbps, double fps, VideoCodec codec)
+    internal static int SmartHeight(int srcW, int srcH, int capH, double videoKbps, double fps, VideoCodec codec, double factor = 1)
     {
         if (srcH <= 0 || srcW <= 0 || videoKbps <= 0 || fps <= 0) return capH;
-        double need = MinBitsPerPixel(codec);
+        double need = MinBitsPerPixel(codec) * factor; // 1.7.7: próg z próbki ruchu (spokojny obraz – niższy, ruch – wyższy)
         double aspect = srcW / (double)srcH;
         double Bpp(int h) => videoKbps * 1000 / (h * aspect * h * fps);
         if (Bpp(capH) >= need) return capH;
@@ -325,9 +453,16 @@ public static class VideoConverter
     }
 
     /// <summary>„auto” FPS jak w .bat – zależnie od długości (s) fragmentu.</summary>
+    /// <summary>FPS „auto” wg długości – reguły 1.7.6 (od nich zależy też podział na części).</summary>
     internal static double AutoFps(string fps, double seconds) => fps != "auto"
         ? double.Parse(fps, CultureInfo.InvariantCulture)
         : seconds <= 120 ? 30 : seconds <= 240 ? 15 : seconds <= 360 ? 10 : seconds <= 600 ? 7.5 : 5;
+
+    /// <summary>
+    /// 1.7.7: pośrednie kroki płynności. Zamiast skoku 30 → 15 → 10 brany jest najwyższy z 30 / 25 / 20 / 15 / 12 / 10 / 7,5 kl./s,
+    /// przy którym rozdzielczość zostaje taka sama jak przy FPS z 1.7.6 – płynniej tylko wtedy, gdy nie kosztuje ostrości.
+    /// </summary>
+    private static readonly double[] FpsLadder = { 30, 25, 20, 15, 12, 10, 7.5 };
 
     public enum SplitMode { Auto, On, Off }
 
@@ -336,7 +471,7 @@ public static class VideoConverter
     /// rozdzielczość z wyboru (0 = oryginalna, -1 = auto wg długości, inaczej maks.), potem inteligentne zmniejszanie w limicie.
     /// </summary>
     public static (int Height, double Fps, int CapHeight) PlanFor(int srcW, int srcH, double seconds, double speed, string fps, int maxHeight,
-        VideoCodec codec, SizeWindow? window, bool audio)
+        VideoCodec codec, SizeWindow? window, bool audio, double factor = 1)
     {
         double f = AutoFps(fps, seconds);
         int cap = maxHeight switch
@@ -346,7 +481,12 @@ public static class VideoConverter
             var h => Math.Min(h, srcH),
         };
         if (window == null) return (cap, f, cap);
-        return (SmartHeight(srcW, srcH, cap, EstimateVideoKbps(window, seconds / speed, audio), f, codec), f, cap);
+        double kbps = EstimateVideoKbps(window, seconds / speed, audio);
+        int h0 = SmartHeight(srcW, srcH, cap, kbps, f, codec, factor);
+        if (fps == "auto")
+            foreach (var up in FpsLadder)
+                if (up > f && SmartHeight(srcW, srcH, cap, kbps, up, codec, factor) >= h0) return (h0, up, cap);
+        return (h0, f, cap);
     }
 
     /// <summary>
@@ -355,10 +495,10 @@ public static class VideoConverter
     /// gdyby trzeba było więcej niż 10 – 10 części, a jakość spada.
     /// </summary>
     public static int PartsFor(int srcW, int srcH, double totalSeconds, double speed, string fps, int maxHeight, VideoCodec codec,
-        SizeWindow? window, bool audio, SplitMode mode)
+        SizeWindow? window, bool audio, SplitMode mode, double factor = 1)
     {
         if (window == null || mode == SplitMode.Off) return 1;
-        int auto = SuggestParts(srcW, srcH, totalSeconds, speed, fps, window, audio, codec);
+        int auto = SuggestParts(srcW, srcH, totalSeconds, speed, fps, window, audio, codec, factor);
         if (mode == SplitMode.Auto || auto > 1) return auto; // „Podziel” na klipie, który i tak jest dzielony = to samo co automat
         for (int n = 1; n <= MaxParts; n++)
         {
@@ -382,10 +522,14 @@ public static class VideoConverter
         bool audio = req.IncludeAudio && info.HasAudio;
         int srcW = req.Crop?.W ?? info.Width, srcH = req.Crop?.H ?? info.Height;
         double total = Math.Max(0.1, req.TrimEnd - req.TrimStart);
-        return SuggestParts(srcW, srcH, total, req.Speed, req.Fps, req.Window, audio, req.Codec);
+        return SuggestParts(srcW, srcH, total, req.Speed, req.Fps, req.Window, audio, req.Codec, req.ContentFactor ?? 1);
     }
 
-    internal static int SuggestParts(int srcW, int srcH, double totalSeconds, double speed, string fps, SizeWindow window, bool audio, VideoCodec codec)
+    internal static int SuggestParts(int srcW, int srcH, double totalSeconds, double speed, string fps, SizeWindow window, bool audio, VideoCodec codec, double factor = 1)
+        => SuggestPartsCore(srcW, srcH, totalSeconds, speed, fps, window, audio, codec);
+
+    /// <summary>Liczba części – zawsze według reguł 1.7.6 (próbka ruchu zmienia tylko rozdzielczość w obrębie części, nie liczbę plików).</summary>
+    private static int SuggestPartsCore(int srcW, int srcH, double totalSeconds, double speed, string fps, SizeWindow window, bool audio, VideoCodec codec, double factor = 1)
     {
         // „Mocna kompresja” = rozdzielczość poniżej 540p albo (przy FPS „auto”) mniej niż 15 klatek na sekundę.
         bool autoFps = fps == "auto";
@@ -394,7 +538,7 @@ public static class VideoConverter
             double partSec = totalSeconds / parts;
             double kbps = EstimateVideoKbps(window, partSec / speed, audio);
             double f = AutoFps(fps, partSec);
-            return SmartHeight(srcW, srcH, srcH, kbps, f, codec) >= minH && (!autoFps || f >= 15);
+            return SmartHeight(srcW, srcH, srcH, kbps, f, codec, factor) >= minH && (!autoFps || f >= 15);
         }
         if (Good(1, Math.Min(540, srcH))) return 1;
         int want = Math.Min(720, srcH);
