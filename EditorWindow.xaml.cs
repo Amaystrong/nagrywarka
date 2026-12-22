@@ -1206,6 +1206,7 @@ public partial class EditorWindow : Window
         }, s.Codec);
         IncludeAudioBox.IsChecked = s.IncludeAudio;
         MainWindow.Fill(FpsBox, new[] { ("Auto", "auto"), ("60", "60"), ("30", "30"), ("15", "15"), ("10", "10"), ("7.5", "7.5"), ("5", "5") }, s.Fps);
+        HeightBox.ToolTip = "Gdy w limicie zabraknie miejsca na tę rozdzielczość, program sam ją zmniejszy – obraz będzie ostrzejszy niż rozmyty w pełnym rozmiarze.";
         MainWindow.Fill(HeightBox, new[]
         {
             ("Oryginalna", 0), ("Auto", -1), ("1080p", 1080), ("900p", 900), ("720p", 720), ("540p", 540), ("480p", 480),

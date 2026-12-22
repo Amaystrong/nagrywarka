@@ -223,6 +223,26 @@ public static class VideoConverter
 
         var hasAudio = req.IncludeAudio && await FFmpeg.HasAudioAsync(req.Input, ct);
 
+        // Inteligentne zmniejszanie: gdy w limicie wypada za mało danych na piksel, mniejsza rozdzielczość daje ostrzejszy obraz
+        if (req.Window != null)
+        {
+            try
+            {
+                var info = await MediaInfo.ProbeAsync(req.Input, ct);
+                int srcH = req.Crop?.H ?? info.Height, srcW = req.Crop?.W ?? info.Width;
+                double fpsNum = double.Parse(fps, CultureInfo.InvariantCulture);
+                double kbps = EstimateVideoKbps(req.Window, duration / req.Speed, hasAudio);
+                int capH = Math.Min(height ?? srcH, srcH);
+                int smart = SmartHeight(srcW, srcH, capH, kbps, fpsNum, req.Codec);
+                if (smart < capH)
+                {
+                    progress.Report(new ConvertProgress($"Rozdzielczość zmniejszona automatycznie do {smart}p – przy {kbps:0} kb/s na {capH}p obraz byłby rozmyty.", null, true));
+                    height = smart;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+
         return new Plan
         {
             Encoder = encoder,
@@ -234,6 +254,24 @@ public static class VideoConverter
             EffectiveDuration = duration / req.Speed,
             Audio = hasAudio,
         };
+    }
+
+    /// <summary>Najmniej danych na piksel (bity na piksel na klatkę), przy których nagranie ekranu jest jeszcze ostre.</summary>
+    internal static double MinBitsPerPixel(VideoCodec codec) => codec switch { VideoCodec.AV1 => 0.025, VideoCodec.HEVC => 0.035, _ => 0.05 };
+
+    private static readonly int[] StandardHeights = { 2160, 1440, 1200, 1080, 900, 720, 600, 540, 480, 360 };
+
+    /// <summary>Największa wysokość (≤ capH), przy której na piksel wypada dość danych; najmniej 360p.</summary>
+    internal static int SmartHeight(int srcW, int srcH, int capH, double videoKbps, double fps, VideoCodec codec)
+    {
+        if (srcH <= 0 || srcW <= 0 || videoKbps <= 0 || fps <= 0) return capH;
+        double need = MinBitsPerPixel(codec);
+        double aspect = srcW / (double)srcH;
+        double Bpp(int h) => videoKbps * 1000 / (h * aspect * h * fps);
+        if (Bpp(capH) >= need) return capH;
+        foreach (var h in StandardHeights)
+            if (h < capH && Bpp(h) >= need) return h;
+        return Math.Min(capH, 360);
     }
 
     /// <summary>Ile kb/s na obraz wypada przy danym limicie i długości filmu (do podglądu w edytorze).</summary>
