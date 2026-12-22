@@ -276,7 +276,7 @@ public static class RegionSelector
         {
             if (_settings == null) return;
             const string suffix = "  (tylko to nagranie)";
-            _sysAudioBtn?.Set("", _settings.RecordSystemAudio, $"Dźwięk systemowy: {(_settings.RecordSystemAudio ? "wł." : "wył.")}{suffix}  ·  S");
+            _sysAudioBtn?.Set("", _settings.RecordSystemAudio, $"Dźwięk systemowy: {(_settings.RecordSystemAudio ? (_settings.SystemAudioApp.Length > 0 && ProcessLoopbackCapture.Supported ? $"wł. – tylko {_settings.SystemAudioApp}" : "wł.") : "wył.")}{suffix}  ·  S");
             _micBtn?.Set("", _settings.RecordMicrophone, $"Mikrofon: {(_settings.RecordMicrophone ? "wł." : "wył.")}{suffix}  ·  M");
             _cursorBtn?.Set("", _settings.EffectCursor, $"Podświetlenie kursora: {(_settings.EffectCursor ? "wł." : "wył.")}{suffix}");
             _clicksBtn?.Set("", _settings.EffectClicks, $"Efekt kliknięć: {(_settings.EffectClicks ? "wł." : "wył.")}{suffix}");
