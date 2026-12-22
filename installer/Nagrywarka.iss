@@ -51,6 +51,7 @@ Name: "desktopicon"; Description: "Skrót na pulpicie"; GroupDescription: "Dodat
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "gifsicle-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "DeepFilterNet-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Nagrywarka"; Filename: "{app}\Nagrywarka.exe"

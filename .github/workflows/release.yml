@@ -42,6 +42,7 @@ jobs:
         run: |
           ./pobierz-ffmpeg.ps1
           ./pobierz-gifsicle.ps1
+          ./pobierz-deepfilter.ps1
 
       - name: Inno Setup
         shell: pwsh

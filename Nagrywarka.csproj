@@ -52,6 +52,8 @@
   <!-- FFmpeg (wersja „shared”: małe ffmpeg.exe / ffprobe.exe + wspólne biblioteki .dll) z folderu ffmpeg\ trafia do ffmpeg\ obok programu. -->
   <ItemGroup>
     <None Include="ffmpeg\*.exe;ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 1.8.0: DeepFilterNet (odszumianie mikrofonu) – ffmpeg\deepfilter\deep-filter.exe, pobierany przez pobierz-deepfilter.ps1 -->
+    <None Include="ffmpeg\deepfilter\*.exe" Link="ffmpeg\deepfilter\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -5,9 +5,11 @@ namespace Nagrywarka;
 /// <summary>
 /// 1.8.0: odszumianie mikrofonu po nagraniu. Surowa ścieżka mikrofonu w nagraniu zostaje nietknięta – wynik idzie
 /// do osobnego pliku WAV w folderze sesji (można porównać wł./wył.). Metody, od najlepszej:
-///  1. DeepFilterNet (deep-filter.exe + model, w folderze ffmpeg\deepfilter) – sieć neuronowa, najlepsza na mowę,
+///  1. DeepFilterNet 0.5.6 (ffmpeg\deepfilter\deep-filter.exe, model DeepFilterNet3 wbudowany w plik) – sieć neuronowa,
+///     najlepsza na mowę; osobny krótki proces (zamykany razem z programem), opóźnienie modelu wyrównane (-D),
 ///  2. bez dodatkowych plików: filtr afftdn z FFmpeg (słabszy, ale zawsze dostępny).
-/// Potem łagodne wyrównanie głośności (dynaudnorm). Siła 0–100 %: domieszka oryginału (100 % = tylko odszumiony).
+/// Potem łagodne wyrównanie głośności (dynaudnorm). Siła 10–100 %: o ile dB najwyżej ściszyć szum (100 % = bez ograniczenia).
+/// Gdy DeepFilterNet nie wystartuje albo się wysypie – zostaje metoda podstawowa.
 /// </summary>
 public static class MicDenoiser
 {
@@ -15,10 +17,14 @@ public static class MicDenoiser
 
     private static string Dir => Path.GetDirectoryName(FFmpeg.FfmpegPath ?? "") ?? "";
     internal static string DeepFilterExe => Path.Combine(Dir, "deepfilter", "deep-filter.exe");
-    internal static string DeepFilterModel => Path.Combine(Dir, "deepfilter", "DeepFilterNet3_onnx.tar.gz");
+    /// <summary>Tylko testy: udawany brak / uszkodzenie DeepFilterNet.</summary>
+    internal static string? TestDeepFilterExe;
+    private static string DfExe => TestDeepFilterExe ?? DeepFilterExe;
 
-    public static Method Best =>
-        File.Exists(DeepFilterExe) && File.Exists(DeepFilterModel) ? Method.DeepFilterNet : Method.Basic;
+    public static Method Best => File.Exists(DfExe) ? Method.DeepFilterNet : Method.Basic;
+
+    /// <summary>Siła → limit ściszenia szumu w dB dla DeepFilterNet (-a): 10 % ≈ 11 dB, 70 % ≈ 40 dB, 100 % = bez limitu.</summary>
+    internal static double AttenLimitDb(double strength) => strength >= 0.995 ? 100 : 6 + 48 * Math.Clamp(strength, 0, 1);
 
     public static string Describe(Method m) => m switch
     {
@@ -47,30 +53,36 @@ public static class MicDenoiser
             File.Move(raw + ".tmp.wav", raw, true);
         }
 
-        string clean;
         progress?.Report($"Odszumiam ({Describe(method)})…");
-        string s = strength.ToString("0.###", CultureInfo.InvariantCulture);
         switch (method)
         {
             case Method.DeepFilterNet:
             {
                 var outDir = Path.Combine(dir, "deepfilter_wynik");
                 Directory.CreateDirectory(outDir);
-                var r = await FFmpeg.RunAsync(DeepFilterExe, new[] { "-m", DeepFilterModel, "-o", outDir, raw }, ct);
                 var df = Path.Combine(outDir, Path.GetFileName(raw));
-                if (r.ExitCode != 0 || !File.Exists(df))
+                if (File.Exists(df)) File.Delete(df);
+                string? why = null;
+                try
                 {
-                    Log.Write("odszumianie: DeepFilterNet nie zadziałał – podstawowe. " + r.StdErr.Split('\n').FirstOrDefault());
+                    // -D: wyrównanie opóźnienia (STFT + podgląd modelu) – mikrofon zostaje równo z obrazem; -a: siła
+                    var r = await FFmpeg.RunAsync(DfExe, new[] { "-D", "-a", AttenLimitDb(strength).ToString("0.#", CultureInfo.InvariantCulture), "-o", outDir, raw }, ct);
+                    if (r.ExitCode != 0 || !File.Exists(df)) why = $"kod {r.ExitCode}: " + r.StdErr.Trim().Split('\n').LastOrDefault();
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { why = ex.Message; } // nie wystartował (brak pliku, zablokowany, zła architektura)
+                if (why != null)
+                {
+                    Log.Write("odszumianie: DeepFilterNet nie zadziałał – podstawowe. " + why);
                     return await DenoiseAsync(recording, micTrack, strength, Method.Basic, progress, ct);
                 }
-                // siła: domieszka oryginału (DeepFilterNet nie ma płynnej regulacji w CLI)
-                clean = Path.Combine(dir, $"mikrofon_df.wav");
-                File.Move(df, clean, true);
-                var mixed = result + ".tmp.wav";
-                await Run(ct, "-y", "-hide_banner", "-loglevel", "error", "-i", clean, "-i", raw, "-filter_complex",
-                    $"[0:a]volume={s}[c];[1:a]volume={(1 - strength).ToString("0.###", CultureInfo.InvariantCulture)}[r];[c][r]amix=inputs=2:normalize=0:duration=first,{Leveling}",
-                    "-c:a", "pcm_s16le", mixed);
-                File.Move(mixed, result, true);
+                // wynik ma mieć tę samą długość co surowy mikrofon (apad/atrim pilnują co do próbki) + wyrównanie głośności
+                var tmp = result + ".tmp.wav";
+                var rawDur = await FFmpeg.GetDurationAsync(raw, ct);
+                await Run(ct, "-y", "-hide_banner", "-loglevel", "error", "-i", df, "-af",
+                    $"apad,atrim=end={rawDur.ToString("0.######", CultureInfo.InvariantCulture)},{Leveling}", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", tmp);
+                File.Move(tmp, result, true);
+                try { File.Delete(df); } catch { }
                 return result;
             }
             default:
@@ -81,7 +93,10 @@ public static class MicDenoiser
                 var nr2 = (5 + 15 * strength).ToString("0.#", CultureInfo.InvariantCulture);
                 var tmp = result + ".tmp.wav";
                 await Run(ct, "-y", "-hide_banner", "-loglevel", "error", "-i", raw, "-af",
-                    $"highpass=f=80,afftdn=nr={nr1}:nf=-30:tn=1,afftdn=nr={nr2}:nf=-40,{Leveling}", "-c:a", "pcm_s16le", tmp);
+                    // każdy afftdn opóźnia o 1200 próbek (25 ms przy 48 kHz) – dopełnienie na końcu i ucięcie początku
+                    // zostawia mikrofon równo z obrazem (bez tego 2 przejścia = 50 ms spóźnienia)
+                    $"apad=pad_len=2400,highpass=f=80,afftdn=nr={nr1}:nf=-30:tn=1,afftdn=nr={nr2}:nf=-40,atrim=start_sample=2400,asetpts=PTS-STARTPTS,{Leveling}",
+                    "-c:a", "pcm_s16le", tmp);
                 File.Move(tmp, result, true);
                 return result;
             }

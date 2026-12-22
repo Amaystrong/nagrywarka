@@ -12,3 +12,4 @@ pliki-testowe/
 screens/*
 !screens/edytor.png
 !screens/okno-glowne.png
+ffmpeg/deepfilter/*.exe

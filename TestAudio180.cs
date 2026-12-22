@@ -157,7 +157,9 @@ public partial class App
             var noise = Path.Combine(dir, "szum.wav");
             await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"anoisesrc=c=pink:a=0.03:d={FFmpeg.Inv(len)}:r=48000",
                 "-f", "lavfi", "-i", $"anoisesrc=c=brown:a=0.05:d={FFmpeg.Inv(len)}:r=48000", "-f", "lavfi", "-i", $"sine=f=50:sample_rate=48000:d={FFmpeg.Inv(len)}",
-                "-filter_complex", "[2:a]volume=0.15[h];[0:a][1:a][h]amix=inputs=3:normalize=0", "-ac", "1", noise);
+                "-f", "lavfi", "-i", $"anoisesrc=c=white:a=0.08:d={FFmpeg.Inv(len)}:r=48000",
+                // [3] klawiatura: krótkie trzaski 12 ms co ~0,23 s
+                "-filter_complex", "[2:a]volume=0.15[h];[3:a]volume='if(lt(mod(t,0.23),0.012),1,0)':eval=frame[k];[0:a][1:a][h][k]amix=inputs=4:normalize=0", "-ac", "1", noise);
             var clean = Path.Combine(dir, "mowa.wav");
             await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", speech, "-af", $"aresample=48000,apad=whole_dur={FFmpeg.Inv(len)}", "-ac", "1", clean);
             var noisy = Path.Combine(dir, "PRZED_mowa_z_szumem.wav");
@@ -186,28 +188,102 @@ public partial class App
             var recNoise = await Rec(noise, "sam-szum");
             var recNoisy = await Rec(noisy, "mowa-z-szumem");
             var recClean = await Rec(clean, "czysta-mowa");
+            // próbki jako float mono 48 kHz – do miar zniekształcenia i przesunięcia
+            async Task<float[]> Pcm(string f)
+            {
+                var raw = Path.Combine(dir, "pcm.f32");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", f, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", raw);
+                var by = File.ReadAllBytes(raw); var x = new float[by.Length / 4]; Buffer.BlockCopy(by, 0, x, 0, by.Length); return x;
+            }
+            // SDR względem czystej mowy (dB, z najlepszym wzmocnieniem): ile „nie-mowy” (szum + zniekształcenie) zostaje
+            static double Sdr(float[] refS, float[] y, int lag = 0)
+            {
+                int n = Math.Min(refS.Length, y.Length) - Math.Abs(lag); double ry = 0, rr = 0;
+                for (int i = Math.Max(0, -lag); i < n; i++) { double r = refS[i], v = y[i + lag]; ry += r * v; rr += r * r; }
+                double g = ry / Math.Max(rr, 1e-12), err = 0, sig = 0;
+                for (int i = Math.Max(0, -lag); i < n; i++) { double r = g * refS[i], v = y[i + lag]; sig += r * r; err += (v - r) * (v - r); }
+                return 10 * Math.Log10(sig / Math.Max(err, 1e-12));
+            }
+            static int Lag(float[] a, float[] b) // przesunięcie b względem a (próbki, ±100 ms)
+            {
+                int best = 0; double bv = double.MinValue; int n = Math.Min(Math.Min(a.Length, b.Length), 48000 * 8);
+                for (int l = -4800; l <= 4800; l += 8) { double c = 0; for (int i = 4800; i < n - 4800; i += 4) c += a[i] * b[i + l]; if (c > bv) { bv = c; best = l; } }
+                for (int l = best - 8; l <= best + 8; l++) { double c = 0; for (int i = 4800; i < n - 4800; i += 2) c += a[i] * b[i + l]; if (c > bv) { bv = c; best = l; } }
+                return best;
+            }
             var methods = new List<MicDenoiser.Method> { MicDenoiser.Method.Basic };
             if (File.Exists(MicDenoiser.DeepFilterExe)) methods.Add(MicDenoiser.Method.DeepFilterNet);
             L($"     dostępne metody: {string.Join(", ", methods.Select(MicDenoiser.Describe))}; najlepsza: {MicDenoiser.Describe(MicDenoiser.Best)}");
             double n0 = await Mean(noise), s0 = await Mean(clean);
+            var refPcm = await Pcm(clean);
+            double sdrRaw = Sdr(refPcm, await Pcm(noisy));
+            L($"     surowy mikrofon: szum {n0:0.0} dB, mowa {s0:0.0} dB, SDR mowy z szumem {sdrRaw:0.0} dB");
             MicDenoiser.TestSkipLeveling = true;
+            var gains = new Dictionary<MicDenoiser.Method, (double Gain, double SdrNoisy, double SdrClean)>();
             foreach (var m in methods)
             {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var nOut = await MicDenoiser.DenoiseAsync(recNoise, 2, 1.0, m);
                 var sOut = await MicDenoiser.DenoiseAsync(recClean, 2, 1.0, m);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var after = await MicDenoiser.DenoiseAsync(recNoisy, 2, 1.0, m);
+                double secPerMin = sw.Elapsed.TotalSeconds / (len / 60);
                 double n1 = await Mean(nOut), s1 = await Mean(sOut);
-                // wyrównanie głośności podnosi też szum – liczy się różnica: mowa – szum
-                double gain = (s1 - s0) - (n1 - n0);
-                L($"     {MicDenoiser.Describe(m)}: szum {n0:0.0} → {n1:0.0} dB, czysta mowa {s0:0.0} → {s1:0.0} dB, w {sw.Elapsed.TotalSeconds:0.0} s");
-                double need = m == MicDenoiser.Method.Basic ? 6 : 15;
+                double gain = (s1 - s0) - (n1 - n0); // wyrównanie głośności podnosi też szum – liczy się różnica mowa – szum
+                var cleanOut = await Pcm(sOut); var afterOut = await Pcm(after);
+                int lag = Lag(refPcm, afterOut);
+                double sdrC = Sdr(refPcm, cleanOut, lag), sdrN = Sdr(refPcm, afterOut, lag);
+                gains[m] = (gain, sdrN, sdrC);
+                L($"     {MicDenoiser.Describe(m)}: szum {n0:0.0} → {n1:0.0} dB, czysta mowa {s0:0.0} → {s1:0.0} dB, SDR mowy z szumem {sdrRaw:0.0} → {sdrN:0.0} dB, " +
+                  $"czysta mowa po filtrze SDR {sdrC:0.0} dB (zniekształcenie), przesunięcie {lag / 48.0:0.0} ms, {secPerMin:0.0} s na minutę");
+                double need = m == MicDenoiser.Method.Basic ? 3 : 15; // podstawowe: szum stały tak, trzasków klawiatury prawie nie rusza
                 Check(gain > need, $"{MicDenoiser.Describe(m)}: przewaga mowy nad szumem wzrosła o {gain:0.0} dB (wymagane > {need})");
+                Check(Math.Abs(lag) <= 48, $"{MicDenoiser.Describe(m)}: mikrofon nie przesunięty ({lag / 48.0:0.0} ms)");
+            }
+            if (gains.ContainsKey(MicDenoiser.Method.DeepFilterNet))
+            {
+                var (bg, bn, _) = gains[MicDenoiser.Method.Basic]; var (dg, dn, _) = gains[MicDenoiser.Method.DeepFilterNet];
+                Check(dg > bg + 3 && dn > bn + 1, $"DeepFilterNet wyraźnie lepszy od podstawowego: szum {dg:0.0} vs {bg:0.0} dB, SDR {dn:0.0} vs {bn:0.0} dB");
+
+                // długie nagranie (10 min): czas, pamięć osobnego procesu, długość wyniku = surowy
+                var longMic = Path.Combine(dir, "dlugi_mic.wav");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", noisy, "-t", "600", "-ac", "1", "-ar", "48000", longMic);
+                var longDir = Path.Combine(dir, "dlugi"); Directory.CreateDirectory(longDir);
+                var psi = new System.Diagnostics.ProcessStartInfo(MicDenoiser.DeepFilterExe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
+                foreach (var a in new[] { "-D", "-a", "100", "-o", longDir, longMic }) psi.ArgumentList.Add(a);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using (var pr = System.Diagnostics.Process.Start(psi)!)
+                {
+                    KillOnExitJob.Add(pr);
+                    _ = pr.StandardError.ReadToEndAsync(); _ = pr.StandardOutput.ReadToEndAsync();
+                    long peak = 0;
+                    while (!pr.HasExited) { try { pr.Refresh(); peak = Math.Max(peak, pr.PeakWorkingSet64); } catch { } await Task.Delay(100); }
+                    double dl = await FFmpeg.GetDurationAsync(Path.Combine(longDir, "dlugi_mic.wav"));
+                    L($"     DeepFilterNet, 10 min mikrofonu: {sw.Elapsed.TotalSeconds:0.0} s ({sw.Elapsed.TotalSeconds / 10:0.0} s na minutę), szczyt pamięci procesu {peak / 1048576.0:0} MB, wynik {dl:0.00} s");
+                    Check(pr.ExitCode == 0 && Math.Abs(dl - 600) < 0.05, "DeepFilterNet: 10 min – długość wyniku = surowy mikrofon");
+                    Check(peak < 600L * 1048576, $"DeepFilterNet: pamięć {peak / 1048576.0:0} MB (< 600 MB), tylko na czas odszumiania");
+                }
+                // przerwanie: proces kończy się od razu
+                using (var cts = new CancellationTokenSource(700))
+                {
+                    var recLong = await Rec(longMic, "dlugi-nagranie");
+                    bool cancelled = false;
+                    try { await MicDenoiser.DenoiseAsync(recLong, 2, 0.7, MicDenoiser.Method.DeepFilterNet, null, cts.Token); } catch (OperationCanceledException) { cancelled = true; }
+                    await Task.Delay(500);
+                    Check(cancelled && System.Diagnostics.Process.GetProcessesByName("deep-filter").Length == 0, "przerwanie odszumiania: deep-filter.exe zamknięty");
+                }
+                // nie wystartuje (uszkodzony plik) → podstawowe
+                var broken = Path.Combine(dir, "zly", "deep-filter.exe"); Directory.CreateDirectory(Path.GetDirectoryName(broken)!);
+                File.WriteAllText(broken, "to nie jest program");
+                MicDenoiser.TestDeepFilterExe = broken;
+                var fb = await MicDenoiser.DenoiseAsync(await Rec(noisy, "zastepcze"), 2, 0.7);
+                MicDenoiser.TestDeepFilterExe = null;
+                Check(Path.GetFileName(fb).Contains("Basic") && new FileInfo(fb).Length > 1000, $"uszkodzony DeepFilterNet → podstawowe ({Path.GetFileName(fb)})");
             }
             MicDenoiser.TestSkipLeveling = false;
             foreach (var d in Directory.GetDirectories(dir)) foreach (var f in Directory.GetFiles(d, "mikrofon_odszumiony_*")) File.Delete(f);
             foreach (var m in methods)
-                File.Copy(await MicDenoiser.DenoiseAsync(recNoisy, 2, 1.0, m), Path.Combine(dir, $"PO_{MicDenoiser.Describe(m).Split(' ')[0]}.wav"), true);
+                File.Copy(await MicDenoiser.DenoiseAsync(recNoisy, 2, 1.0, m), Path.Combine(dir, $"PO_{(m == MicDenoiser.Method.Basic ? "podstawowe" : "DeepFilterNet")}.wav"), true);
+            File.Copy(await MicDenoiser.DenoiseAsync(recNoisy, 2, 0.7), Path.Combine(dir, "PO_domyslne_70proc.wav"), true);
             // surowy mikrofon zostaje w nagraniu; konwersja z odszumionym
             var info = await MediaInfo.ProbeAsync(recNoisy);
             Check(info.Tracks.Mic == 2, "surowy mikrofon nadal w nagraniu (ścieżka „mic”)");
