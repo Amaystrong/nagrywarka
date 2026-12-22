@@ -55,10 +55,13 @@ public partial class App
                     var src = Path.Combine(dir, $"plan_{sec:0}.mp4");
                     if (!File.Exists(src)) await Gen(src, "-stream_loop", "20", "-i", video, "-t", FFmpeg.Inv(sec), "-c", "copy");
                     var si = await MediaInfo.ProbeAsync(src);
-                    int nParts = VideoConverter.PartsFor(si.Width, si.Height, si.Duration, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio, mode);
-                    var plan = VideoConverter.PlanFor(si.Width, si.Height, si.Duration / nParts, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio);
                     var outF = Path.Combine(TempFiles.NewSession(), "plan.mp4");
                     var req = new ConvertRequest(src, outF, 0, si.Duration, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, 1.0, dw);
+                    // 1.7.7: edytor bierze pod uwagę próbkę ruchu – szacunek i konwersja z tym samym współczynnikiem
+                    var factor = await MotionSampler.FactorAsync(req, CancellationToken.None);
+                    req = req with { ContentFactor = factor };
+                    int nParts = VideoConverter.PartsFor(si.Width, si.Height, si.Duration, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio, mode, factor ?? 1);
+                    var plan = VideoConverter.PlanFor(si.Width, si.Height, si.Duration / nParts, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio, factor ?? 1);
                     var res = await VideoConverter.ConvertSplitAsync(req, new Progress<ConvertProgress>(), CancellationToken.None, mode);
                     var hs = new List<string>();
                     bool match = res.Count == nParts;
