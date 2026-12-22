@@ -19,6 +19,8 @@ public sealed class AudioRecorder : IDisposable
 
     public string FilePath { get; }
     public string Name { get; }
+    /// <summary>Rodzaj ścieżki w nagraniu (AudioTracks.System / Mic).</summary>
+    public string Kind { get; private init; } = AudioTracks.System;
 
     private AudioRecorder(IWaveIn capture, string path, string name)
     {
@@ -63,7 +65,7 @@ public sealed class AudioRecorder : IDisposable
     {
         using var enumerator = new MMDeviceEnumerator();
         var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
-        return new AudioRecorder(new WasapiCapture(device), path, "mikrofon");
+        return new AudioRecorder(new WasapiCapture(device), path, "mikrofon") { Kind = AudioTracks.Mic };
     }
 
     public void Start()

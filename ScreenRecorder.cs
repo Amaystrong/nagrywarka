@@ -209,7 +209,7 @@ public sealed class ScreenRecorder : IDisposable
         var videoDuration = await FFmpeg.GetDurationAsync(RawVideo);
 
         var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", RawVideo };
-        var tracks = new List<int>();
+        var tracks = new List<(int Input, string Kind)>();
         foreach (var a in _audio)
         {
             var d = a.DurationSeconds();
@@ -217,21 +217,13 @@ public sealed class ScreenRecorder : IDisposable
             // Dźwięk wystartował wcześniej niż obraz, a oba zatrzymały się razem -> nadmiar jest na początku.
             var offset = Math.Max(0, d - videoDuration);
             args.AddRange(new[] { "-ss", FFmpeg.Inv(offset, "0.000"), "-i", a.FilePath });
-            tracks.Add(tracks.Count + 1);
+            tracks.Add((tracks.Count + 1, a.Kind));
         }
 
         args.AddRange(new[] { "-map", "0:v:0" });
-        if (tracks.Count == 1)
-        {
-            args.AddRange(new[] { "-map", "1:a:0" });
-        }
-        else if (tracks.Count > 1)
-        {
-            var inputs = string.Concat(tracks.Select(i => $"[{i}:a]"));
-            args.AddRange(new[] { "-filter_complex", $"{inputs}amix=inputs={tracks.Count}:duration=longest:normalize=0[a]", "-map", "[a]" });
-        }
+        AudioTracks.AddMux(args, tracks); // 1.8.0: mix (domyślny) + osobne ścieżki
         args.AddRange(new[] { "-c:v", "copy" });
-        if (tracks.Count > 0) args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k", "-shortest" });
+        if (tracks.Count > 0) args.Add("-shortest");
         args.AddRange(new[] { "-movflags", "+faststart", output });
 
         var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);

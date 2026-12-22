@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 
 namespace Nagrywarka;
@@ -10,6 +10,10 @@ namespace Nagrywarka;
 public sealed record MediaInfo(double Duration, int Width, int Height, int Rotation, string Codec, string Container,
     bool HasAudio, bool VariableFps, double Fps)
 {
+    /// <summary>1.8.0: tytuły ścieżek dźwięku w kolejności a:0, a:1… („mix”, „system”, „mic” w nagraniach Nagrywarki).</summary>
+    public IReadOnlyList<string> AudioTitles { get; init; } = Array.Empty<string>();
+    public AudioTracks.Layout Tracks => AudioTracks.Read(AudioTitles);
+
     /// <summary>
     /// Czy podgląd (WPF MediaElement / Media Foundation) poradzi sobie z plikiem bez kopii podglądowej.
     /// Obrócone filmy MediaElement pokazuje bokiem, nietypowe kodeki i kontenery często w ogóle nie grają.
@@ -30,6 +34,7 @@ public sealed record MediaInfo(double Duration, int Width, int Height, int Rotat
         var root = doc.RootElement;
         JsonElement? video = null;
         bool audio = false;
+        var titles = new List<string>();
         if (root.TryGetProperty("streams", out var streams))
             foreach (var s in streams.EnumerateArray())
             {
@@ -37,7 +42,13 @@ public sealed record MediaInfo(double Duration, int Width, int Height, int Rotat
                 // okładka (attached_pic) w pliku audio to nie wideo
                 bool cover = s.TryGetProperty("disposition", out var d) && d.TryGetProperty("attached_pic", out var ap) && ap.GetInt32() == 1;
                 if (type == "video" && !cover && video == null) video = s;
-                if (type == "audio") audio = true;
+                if (type == "audio")
+                {
+                    audio = true;
+                    // MP4 zapisuje tytuł ścieżki jako „name” (ffprobe), inne kontenery jako „title”
+                    var t = s.TryGetProperty("tags", out var at) ? (Str(at, "title") is { Length: > 0 } tt ? tt : Str(at, "name")) : "";
+                    titles.Add(t);
+                }
             }
         if (video is not { } v) throw new InvalidOperationException("W pliku nie ma obrazu (wideo).");
 
@@ -58,7 +69,7 @@ public sealed record MediaInfo(double Duration, int Width, int Height, int Rotat
         if (dur <= 0) dur = await DurationByReadingAsync(file, ct); // np. webm z przeglądarki bez czasu w nagłówku
         var container = f.ValueKind == JsonValueKind.Object ? Str(f, "format_name") : "";
 
-        return new MediaInfo(dur, w, h, rot, Str(v, "codec_name"), container, audio, vfr, avgFps > 0 ? avgFps : rFps);
+        return new MediaInfo(dur, w, h, rot, Str(v, "codec_name"), container, audio, vfr, avgFps > 0 ? avgFps : rFps) { AudioTitles = titles };
     }
 
     /// <summary>Czas, gdy nagłówek go nie podaje: przejście przez plik bez dekodowania (-c copy).</summary>

@@ -18,7 +18,9 @@ public sealed record ConvertRequest(
     /// <summary>Rysunki do wtopienia (PNG w rozdzielczości źródła + czasy na osi źródła).</summary>
     IReadOnlyList<OverlayImage>? Overlays = null,
     /// <summary>Kadr w pikselach obrazu źródła (po obrocie) – null = cały obraz.</summary>
-    CropRect? Crop = null);
+    CropRect? Crop = null,
+    /// <summary>1.8.0: głośność osobnych ścieżek (null albo 100 %/100 % = ścieżka 0 bez zmian, jak w 1.7.6).</summary>
+    AudioMix? Mix = null);
 
 /// <summary>Prostokąt kadru w pikselach źródła.</summary>
 public sealed record CropRect(int X, int Y, int W, int H)
@@ -271,7 +273,7 @@ public static class VideoConverter
             var h => h,
         };
 
-        var hasAudio = req.IncludeAudio && await FFmpeg.HasAudioAsync(req.Input, ct);
+        var hasAudio = req.IncludeAudio && !(req.Mix?.AllMuted ?? false) && await FFmpeg.HasAudioAsync(req.Input, ct);
 
         // Inteligentne zmniejszanie: gdy w limicie wypada za mało danych na piksel, mniejsza rozdzielczość daje ostrzejszy obraz
         if (req.Window != null)
@@ -460,7 +462,8 @@ public static class VideoConverter
         if (plan.Audio)
         {
             var atempo = AtempoChain(req.Speed);
-            if (atempo != null) args.AddRange(new[] { "-af", atempo });
+            // przy własnym miksie atempo jest już w grafie (AddInputAndGraph)
+            if (atempo != null && req.Mix?.Graph(atempo) == null) args.AddRange(new[] { "-af", atempo });
             args.AddRange(new[] { "-c:a", "libopus", "-b:a", $"{AudioK}k", "-vbr", "on" });
         }
         else args.Add("-an");
@@ -502,10 +505,14 @@ public static class VideoConverter
             .Select(o => (o.Png, S: Math.Max(0, o.Start - req.TrimStart), E: o.End - req.TrimStart))
             .Where(o => o.E > 0 && o.S < req.TrimEnd - req.TrimStart && File.Exists(o.Png))
             .ToList();
+        // 1.8.0: suwaki głośności – dźwięk z osobnych ścieżek przez filter_complex ([aout])
+        var audioGraph = mapAudio ? req.Mix?.Graph(AtempoChain(req.Speed)) : null;
+        string audioMap = audioGraph != null ? "[aout]" : "0:a:0?";
         if (overlays.Count == 0)
         {
             args.AddRange(new[] { "-map", "0:v:0" });
-            if (mapAudio) args.AddRange(new[] { "-map", "0:a:0?" });
+            if (audioGraph != null) args.AddRange(new[] { "-filter_complex", audioGraph });
+            if (mapAudio) args.AddRange(new[] { "-map", audioMap });
             args.AddRange(new[] { "-vf", chain });
         }
         else
@@ -520,8 +527,9 @@ public static class VideoConverter
                 prev = $"[o{i}]";
             }
             fc.Append($"{prev}{chain}[vout]");
+            if (audioGraph != null) fc.Append(';').Append(audioGraph);
             args.AddRange(new[] { "-filter_complex", fc.ToString(), "-map", "[vout]" });
-            if (mapAudio) args.AddRange(new[] { "-map", "0:a:0?" });
+            if (mapAudio) args.AddRange(new[] { "-map", audioMap });
         }
     }
 

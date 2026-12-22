@@ -1,0 +1,169 @@
+﻿#if DEBUG
+using System.Globalization;
+using System.Windows;
+
+namespace Nagrywarka;
+
+/// <summary>
+/// --test-dzwiek "folder" [dryf] – osobne ścieżki dźwięku (1.8.0) na sztucznych sygnałach, bez mikrofonu i bez dźwięku komputera:
+/// „system” = ton 440 Hz, „mic” = ton 1000 Hz. Sprawdza: skład nagrania (mix + osobne ścieżki z tytułami), konwersję
+/// z suwakami w domyślnym położeniu (ta sama ścieżka co 1.7.6), wyciszenie każdej ze ścieżek, 200 % bez przesterowania,
+/// przyspieszenie i rysunki. „dryf”: 30 min z tyknięciami co minutę – czy po złożeniu i konwersji tyknięcia są na miejscu.
+/// </summary>
+public partial class App
+{
+    private bool RunAudioTestMode(StartupEventArgs e)
+    {
+        int i = Array.FindIndex(e.Args, a => a.Equals("--test-dzwiek", StringComparison.OrdinalIgnoreCase));
+        if (i < 0 || i + 1 >= e.Args.Length) return false;
+        _ = AudioTestAsync(e.Args[i + 1], e.Args.Skip(i + 2).Any(a => a == "dryf"));
+        return true;
+    }
+
+    private static async Task<string> Ff(params string[] args)
+    {
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);
+        if (r.ExitCode != 0) throw new InvalidOperationException(string.Join(" ", args) + "\n" + r.StdErr);
+        return r.StdErr;
+    }
+
+    /// <summary>Głośność (dB) tonu o danej częstotliwości w ścieżce a:0 pliku – wąski filtr pasmowy + volumedetect.</summary>
+    private static async Task<double> ToneDb(string file, int hz, double start = 0, double len = 0)
+    {
+        var a = new List<string> { "-hide_banner", "-nostats" };
+        if (start > 0) a.AddRange(new[] { "-ss", FFmpeg.Inv(start) });
+        if (len > 0) a.AddRange(new[] { "-t", FFmpeg.Inv(len) });
+        a.AddRange(new[] { "-i", file, "-map", "0:a:0", "-af", $"bandpass=f={hz}:width_type=q:w=8,bandpass=f={hz}:width_type=q:w=8,volumedetect", "-f", "null", "-" });
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, a);
+        var line = r.StdErr.Split('\n').FirstOrDefault(l => l.Contains("mean_volume:"));
+        return line == null ? double.NaN : double.Parse(line[(line.IndexOf(':') + 1)..].Replace("dB", "").Trim(), CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<double> PeakDb(string file)
+    {
+        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-" });
+        var line = r.StdErr.Split('\n').FirstOrDefault(l => l.Contains("max_volume:"));
+        return line == null ? double.NaN : double.Parse(line[(line.IndexOf(':') + 1)..].Replace("dB", "").Trim(), CultureInfo.InvariantCulture);
+    }
+
+    private async Task AudioTestAsync(string dir, bool drift)
+    {
+        Directory.CreateDirectory(dir);
+        var L = TestLog(dir, "test-dzwiek.txt");
+        int ok = 0, bad = 0;
+        void Check(bool c, string what) { if (c) ok++; else bad++; L((c ? "OK   " : "BŁĄD ") + what); }
+        try
+        {
+            if (!drift)
+            {
+                // sztuczne nagranie: obraz 20 s + dwa źródła (głośne, żeby 200 % musiało dotknąć ogranicznika)
+                var v = Path.Combine(dir, "obraz.mp4");
+                var sys = Path.Combine(dir, "system.wav");
+                var mic = Path.Combine(dir, "mic.wav");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=20", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", v);
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=300:sample_rate=48000:d=20,volume=6", "-ac", "2", sys);
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=3000:sample_rate=48000:d=20,volume=6", "-ac", "1", mic);
+                var rec = Path.Combine(dir, "nagranie.mp4");
+                var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", sys, "-i", mic, "-map", "0:v:0" };
+                AudioTracks.AddMux(args, new List<(int, string)> { (1, AudioTracks.System), (2, AudioTracks.Mic) });
+                args.AddRange(new[] { "-c:v", "copy", "-shortest", "-movflags", "+faststart", rec });
+                await Ff(args.ToArray());
+                var info = await MediaInfo.ProbeAsync(rec);
+                Check(string.Join(",", info.AudioTitles) == "mix,system,mic", $"nagranie: ścieżki {string.Join(",", info.AudioTitles)}");
+                Check(info.Tracks.System == 1 && info.Tracks.Mic == 2, "układ ścieżek odczytany");
+                double mix440 = await ToneDb(rec, 300), mix1000 = await ToneDb(rec, 3000);
+                Check(mix440 > -30 && mix1000 > -30, $"mix ma oba tony ({mix440:0.0} / {mix1000:0.0} dB)");
+
+                // jedno źródło – jedna ścieżka z tytułem
+                var one = Path.Combine(dir, "jedno.mp4");
+                args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", mic, "-map", "0:v:0" };
+                AudioTracks.AddMux(args, new List<(int, string)> { (1, AudioTracks.Mic) });
+                args.AddRange(new[] { "-c:v", "copy", "-shortest", one });
+                await Ff(args.ToArray());
+                var info1 = await MediaInfo.ProbeAsync(one);
+                Check(string.Join(",", info1.AudioTitles) == "mic" && info1.Tracks.Mic == 0 && info1.Tracks.System == null, $"jedno źródło: {string.Join(",", info1.AudioTitles)}");
+
+                async Task<string> Conv(string name, AudioMix? mix, double speed = 1, OverlayImage[]? ov = null, string? input = null)
+                {
+                    var outF = Path.Combine(dir, name + ".mp4");
+                    var req = new ConvertRequest(input ?? rec, outF, 2, 12, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, speed,
+                        AppSettings.Load().Window(TargetPlatform.Discord), ov, null, mix);
+                    var res = await VideoConverter.ConvertAsync(req, new Progress<ConvertProgress>(), CancellationToken.None);
+                    return res.Path;
+                }
+                var lay = info.Tracks;
+                var d = await Conv("domyslnie", new AudioMix(1, 1, lay.System, lay.Mic));
+                var dInfo = await MediaInfo.ProbeAsync(d);
+                double d440 = await ToneDb(d, 300), d1000 = await ToneDb(d, 3000);
+                Check(dInfo.AudioTitles.Count == 1, $"wynik: jedna ścieżka dźwięku ({dInfo.AudioTitles.Count})");
+                Check(Math.Abs(d440 - mix440) < 1.5 && Math.Abs(d1000 - mix1000) < 1.5, $"suwaki 100/100 = jak dotąd (mix): 440 {d440:0.0} dB, 1000 {d1000:0.0} dB");
+                var noSys = await Conv("bez-systemu", new AudioMix(0, 1, lay.System, lay.Mic));
+                double n440 = await ToneDb(noSys, 300), n1000 = await ToneDb(noSys, 3000);
+                Check(n440 < d440 - 25 && Math.Abs(n1000 - d1000) < 2, $"dźwięk komputera 0 %: 440 {n440:0.0} dB, 1000 {n1000:0.0} dB");
+                var noMic = await Conv("bez-mikrofonu", new AudioMix(1, 0, lay.System, lay.Mic));
+                double m440 = await ToneDb(noMic, 300), m1000 = await ToneDb(noMic, 3000);
+                Check(m1000 < d1000 - 25 && Math.Abs(m440 - d440) < 2, $"mikrofon 0 %: 440 {m440:0.0} dB, 1000 {m1000:0.0} dB");
+                var loud = await Conv("200", new AudioMix(2, 2, lay.System, lay.Mic));
+                double peak = await PeakDb(loud);
+                Check(peak <= 0.0, $"200 %/200 % bez przesterowania (szczyt {peak:0.0} dBFS)");
+                var mic50 = await Conv("mikrofon-50", new AudioMix(1, 0.5, lay.System, lay.Mic));
+                double h1000 = await ToneDb(mic50, 3000);
+                Check(Math.Abs(h1000 - (d1000 - 6)) < 1.5, $"mikrofon 50 % ≈ −6 dB ({h1000 - d1000:0.0} dB)");
+                var fast = await Conv("x2", new AudioMix(1, 0, lay.System, lay.Mic), 2);
+                double fdur = await FFmpeg.GetDurationAsync(fast), f1000 = await ToneDb(fast, 3000), f440 = await ToneDb(fast, 300);
+                Check(Math.Abs(fdur - 5) < 0.3 && f1000 < f440 - 25, $"przyspieszenie 2× z suwakiem: {fdur:0.00} s, mic wyciszony");
+                var png = Path.Combine(dir, "rys.png");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red@0.5:s=1280x720,format=rgba", "-frames:v", "1", png);
+                var ov = await Conv("rysunek", new AudioMix(0, 1, lay.System, lay.Mic), 1, new[] { new OverlayImage(png, 3, 6) });
+                double o440 = await ToneDb(ov, 300);
+                Check(o440 < d440 - 25, $"z rysunkiem (filter_complex): dźwięk komputera wyciszony ({o440:0.0} dB)");
+                var none = await Conv("oba-wyciszone", new AudioMix(0, 0, lay.System, lay.Mic));
+                var noneInfo = await MediaInfo.ProbeAsync(none);
+                Check(!noneInfo.HasAudio, "oba wyciszone – wynik bez dźwięku");
+                var oneOut = await Conv("jedno-120", new AudioMix(1, 1.2, info1.Tracks.System, info1.Tracks.Mic), input: one);
+                double o1 = await ToneDb(oneOut, 3000), o0 = await ToneDb(await Conv("jedno-100", null, input: one), 3000);
+                Check(Math.Abs(o1 - o0 - 1.58) < 0.5, $"jedna ścieżka (mic) 120 %: +{o1 - o0:0.0} dB (≈ +1,6)");
+                var old = await Conv("bez-mix", null);
+                Check(Math.Abs(await ToneDb(old, 300) - d440) < 0.5, "Mix = null daje to samo co 100/100");
+            }
+            else
+            {
+                // 30 min: tyknięcie 2 kHz co 60 s w „system”, 3 kHz w „mic” przesunięte o 30 s; po złożeniu i konwersji tyknięcia
+                // mają być w tym samym miejscu (± 1 klatka audio). Sprawdza nasz tor (skład + konwersja), nie zegar karty dźwiękowej.
+                const int min = 30;
+                var v = Path.Combine(dir, "obraz30.mp4");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"color=c=gray:s=640x360:r=30:d={min * 60}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", v);
+                string Tick(int hz, int offs) => $"sine=f={hz}:sample_rate=48000:d={min * 60},volume='if(lt(mod(t-{offs},60),0.05),1,0)':eval=frame";
+                var sys = Path.Combine(dir, "sys30.wav"); var mic = Path.Combine(dir, "mic30.wav");
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", Tick(2000, 0), "-ac", "2", sys);
+                await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", Tick(3000, 30), "-ac", "1", mic);
+                var rec = Path.Combine(dir, "nagranie30.mp4");
+                var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", sys, "-i", mic, "-map", "0:v:0" };
+                AudioTracks.AddMux(args, new List<(int, string)> { (1, AudioTracks.System), (2, AudioTracks.Mic) });
+                args.AddRange(new[] { "-c:v", "copy", "-shortest", rec });
+                await Ff(args.ToArray());
+                var info = await MediaInfo.ProbeAsync(rec);
+                var outF = Path.Combine(dir, "wynik30.mp4");
+                var req = new ConvertRequest(rec, outF, 0, min * 60, TargetPlatform.Custom, VideoCodec.H264, true, "auto", 0, 1, null, null, null,
+                    new AudioMix(1.5, 0.8, info.Tracks.System, info.Tracks.Mic));
+                await VideoConverter.ConvertAsync(req, new Progress<ConvertProgress>(), CancellationToken.None);
+                foreach (var (hz, offs) in new[] { (2000, 0), (3000, 30) })
+                    foreach (var m in new[] { 1, 15, 29 })
+                    {
+                        // gdzie wypada tyknięcie w wyniku: silencedetect na paśmie tonu w oknie ±1 s
+                        double expect = m * 60 + offs; if (expect >= min * 60) expect -= 60;
+                        var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-hide_banner", "-nostats", "-ss", FFmpeg.Inv(expect - 1), "-t", "2", "-i", outF,
+                            "-af", $"bandpass=f={hz}:width_type=q:w=8,silencedetect=n=-35dB:d=0.02", "-f", "null", "-" });
+                        var end = r.StdErr.Split('\n').FirstOrDefault(l => l.Contains("silence_end:"));
+                        double at = end == null ? double.NaN : expect - 1 + double.Parse(end[(end.IndexOf("silence_end:") + 12)..].Split('|')[0].Trim(), CultureInfo.InvariantCulture);
+                        Check(Math.Abs(at - expect) < 0.03, $"tyknięcie {hz} Hz w {expect:0} s: jest w {at:0.000} s (różnica {(at - expect) * 1000:0} ms)");
+                    }
+            }
+        }
+        catch (Exception ex) { bad++; L("BŁĄD wyjątek: " + ex); }
+        L($"koniec: {ok} OK, {bad} błędów");
+        _tray?.Dispose();
+        Environment.Exit(bad == 0 ? 0 : 1);
+    }
+}
+#endif

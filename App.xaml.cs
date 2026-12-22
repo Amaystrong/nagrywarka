@@ -54,7 +54,9 @@ public partial class App : Application
         }
 #endif
 #if DEBUG
-        _mutex = new Mutex(true, SideBySide ? MutexName + "_test" : MutexName, out _ownsMutex);
+        // tryb testowy (--test-…): każda kopia osobno, nigdy nie budzi innej (zwłaszcza prawdziwej Nagrywarki)
+        bool testRun = e.Args.Any(a => a.StartsWith("--test-", StringComparison.OrdinalIgnoreCase));
+        _mutex = new Mutex(true, testRun ? $"{MutexName}_test_{Environment.ProcessId}" : SideBySide ? MutexName + "_test" : MutexName, out _ownsMutex);
 #else
         _mutex = new Mutex(true, MutexName, out _ownsMutex);
 #endif
@@ -63,6 +65,9 @@ public partial class App : Application
             // Program już działa (np. w zasobniku) – pokaż jego okno i zakończ tę kopię.
             try
             {
+#if DEBUG
+                if (SideBySide) { Shutdown(); return; } // kopia testowa nie pokazuje okna innej kopii
+#endif
                 using var ev = EventWaitHandle.OpenExisting(ShowEventName);
                 ev.Set();
             }

@@ -317,10 +317,11 @@ public sealed class ReplayBuffer : IDisposable
 
         // dźwięk dokładnie z tego samego przedziału (zegar wspólny z obrazem)
         var wavs = new List<string>();
+        var kinds = new List<string>();
         for (int i = 0; i < _audio.Count; i++)
         {
             var w = Path.Combine(session, $"dzwiek{i}.wav");
-            if (_audio[i].Export(w, _videoStart + start, _videoStart + end)) wavs.Add(w);
+            if (_audio[i].Export(w, _videoStart + start, _videoStart + end)) { wavs.Add(w); kinds.Add(_audio[i].Kind); }
         }
 
         var output = Path.Combine(session, "nagranie.mp4");
@@ -328,12 +329,7 @@ public sealed class ReplayBuffer : IDisposable
             "-f", "concat", "-safe", "0", "-ss", FFmpeg.Inv(start - s0, "0.000"), "-t", FFmpeg.Inv(len, "0.000"), "-i", concat };
         foreach (var w in wavs) args.AddRange(new[] { "-i", w });
         args.AddRange(new[] { "-map", "0:v:0" });
-        if (wavs.Count == 1) args.AddRange(new[] { "-map", "1:a:0" });
-        else if (wavs.Count > 1)
-        {
-            var ins = string.Concat(Enumerable.Range(1, wavs.Count).Select(i => $"[{i}:a]"));
-            args.AddRange(new[] { "-filter_complex", $"{ins}amix=inputs={wavs.Count}:duration=longest:normalize=0[a]", "-map", "[a]" });
-        }
+        AudioTracks.AddMux(args, wavs.Select((w, i) => (i + 1, kinds[i])).ToList()); // 1.8.0: mix + osobne ścieżki
         // dokładne cięcie = ponowne kodowanie (krótkie – kilka sekund na NVENC)
         args.AddRange(_encoder switch
         {
@@ -342,7 +338,6 @@ public sealed class ReplayBuffer : IDisposable
             "Intel" => new[] { "-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12" },
             _ => new[] { "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p" },
         });
-        if (wavs.Count > 0) args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k" });
         args.AddRange(new[] { "-t", FFmpeg.Inv(len, "0.000"), "-movflags", "+faststart", output });
         var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);
         foreach (var c in copies) { try { File.Delete(c); } catch { } }
@@ -368,6 +363,9 @@ public sealed class ReplayBuffer : IDisposable
 /// </summary>
 internal sealed class AudioRing : IDisposable
 {
+    /// <summary>Rodzaj ścieżki w zapisie (AudioTracks.System / Mic).</summary>
+    public string Kind { get; init; } = AudioTracks.System;
+
     private readonly IWaveIn _capture;
     private readonly Stopwatch _clock;
     private readonly double _keep;
@@ -436,7 +434,7 @@ internal sealed class AudioRing : IDisposable
     {
         using var enumerator = new MMDeviceEnumerator();
         var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
-        return new AudioRing(new WasapiCapture(device), clock, keep);
+        return new AudioRing(new WasapiCapture(device), clock, keep) { Kind = AudioTracks.Mic };
     }
 
     public void Start()
