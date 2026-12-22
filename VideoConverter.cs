@@ -274,8 +274,8 @@ public static class VideoConverter
             {
                 // TOO_BIG
                 hiRate = rate;
-                // koder skacze (np. 19,6 MB → 21,3 MB przy +0,5 % bitrate): mieszczący się wynik ≥ 93 % celu wystarczy
-                if (bestSize > 0 && (iter >= MaxIterations || Converged() || bestSize >= target * 0.93))
+                // koder skacze (np. 19,6 MB → 21,3 MB przy +0,5 % bitrate): mieszczący się wynik ≥ 97 % celu wystarczy (mniej marnuje limit)
+                if (bestSize > 0 && (iter >= MaxIterations || Converged() || bestSize >= target * 0.97))
                 {
                     progress.Report(new ConvertProgress($"    Zostaje najlepsza mieszcząca się próba ({Mb(bestSize)} MB).", null, true));
                     UseBest(); break;
@@ -443,7 +443,9 @@ public static class VideoConverter
     internal static int SmartHeight(int srcW, int srcH, int capH, double videoKbps, double fps, VideoCodec codec, double factor = 1)
     {
         if (srcH <= 0 || srcW <= 0 || videoKbps <= 0 || fps <= 0) return capH;
-        double need = MinBitsPerPixel(codec) * factor; // 1.7.7: próg z próbki ruchu (spokojny obraz – niższy, ruch – wyższy)
+        // 1.7.7: próg z próbki ruchu (spokojny obraz – niższy). Tylko H.264 / HEVC: w AV1 wyższa rozdzielczość
+        // spokojnego obrazu w testach wypadała gorzej (AV1 i tak ma niski próg).
+        double need = MinBitsPerPixel(codec) * (codec == VideoCodec.AV1 ? 1 : factor);
         double aspect = srcW / (double)srcH;
         double Bpp(int h) => videoKbps * 1000 / (h * aspect * h * fps);
         if (Bpp(capH) >= need) return capH;
@@ -484,8 +486,13 @@ public static class VideoConverter
         double kbps = EstimateVideoKbps(window, seconds / speed, audio);
         int h0 = SmartHeight(srcW, srcH, cap, kbps, f, codec, factor);
         if (fps == "auto")
+        {
+            // więcej kl./s tylko z dużym zapasem danych na klatkę (≥ 2× próg) – inaczej każda klatka byłaby mniej ostra
+            double aspect = srcW / (double)Math.Max(1, srcH);
+            double Bpp(double fr) => kbps * 1000 / (h0 * aspect * h0 * fr);
             foreach (var up in FpsLadder)
-                if (up > f && SmartHeight(srcW, srcH, cap, kbps, up, codec, factor) >= h0) return (h0, up, cap);
+                if (up > f && SmartHeight(srcW, srcH, cap, kbps, up, codec, factor) >= h0 && Bpp(up) >= 2 * MinBitsPerPixel(codec)) return (h0, up, cap);
+        }
         return (h0, f, cap);
     }
 
