@@ -1,16 +1,44 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Nagrywarka;
 
 /// <summary>
 /// Ostatnie gotowe pliki (po konwersji) – 5 najnowszych, zostają po ponownym uruchomieniu.
-/// Trzymane w %LOCALAPPDATA%\Nagrywarka\ostatnie (nie w %TEMP%, więc sprzątanie plików tymczasowych ich nie rusza).
+/// Trzymane w %TEMP%\Nagrywarka\ostatnie – tam, gdzie w 1.6.5 był „schowek”. W 1.7.0–1.7.1 były w %LOCALAPPDATA%\Nagrywarka,
+/// ale wklejone stamtąd pliki Discord i Messenger przyjmowały jako puste (przeglądarki Chromium nie czytają plików z AppData\Local
+/// poza folderem Temp). Nasze sprzątanie czyści tylko sesje\ i schowek\, więc ostatnie\ zostaje.
 /// Każdy wpis to osobny folder z plikiem (albo kilkoma częściami) i opisem wpis.json.
 /// </summary>
 public static class RecentFiles
 {
     public const int Keep = 5;
-    public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nagrywarka", "ostatnie");
+    public static string Root => Path.Combine(TempFiles.Root, "ostatnie");
+    private static string OldRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nagrywarka", "ostatnie");
+
+    /// <summary>Przenosi wpisy z 1.7.0–1.7.1 (%LOCALAPPDATA%) do %TEMP%. Wołane przy starcie.</summary>
+    public static void MigrateFromOldLocation()
+    {
+        try
+        {
+            if (!Directory.Exists(OldRoot)) return;
+            Directory.CreateDirectory(Root);
+            foreach (var dir in Directory.GetDirectories(OldRoot))
+            {
+                var dest = Path.Combine(Root, Path.GetFileName(dir));
+                if (Directory.Exists(dest)) continue;
+                try { Directory.Move(dir, dest); } // ten sam dysk – szybkie przeniesienie
+                catch
+                {
+                    Directory.CreateDirectory(dest);
+                    foreach (var f in Directory.GetFiles(dir)) File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true);
+                    Directory.Delete(dir, true);
+                }
+            }
+            if (!Directory.EnumerateFileSystemEntries(OldRoot).Any()) Directory.Delete(OldRoot);
+            Log.Write("ostatnie: przeniesione do " + Root);
+        }
+        catch (Exception ex) { Log.Write("ostatnie: przenoszenie nie powiodło się – " + ex.Message); }
+    }
     private const string Meta = "wpis.json";
 
     public sealed record Entry(string Dir, DateTime Created, string[] Files, string Summary)

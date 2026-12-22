@@ -44,6 +44,7 @@ public partial class App : Application
 
         DispatcherUnhandledException += OnUnhandled;
         FFmpeg.Locate();
+        RecentFiles.MigrateFromOldLocation(); // 1.7.2: gotowe pliki z powrotem w %TEMP% (jak w 1.6.5)
         TempFiles.Cleanup();
         base.OnStartup(e);
 
