@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 
@@ -75,11 +75,19 @@ internal static class AudioHub
                     Rings.Remove(Owner);
                     Owner.Ring.Dispose();
                     Log.Write($"dźwięk komputera: bufor zamknięty ({Who})");
+                    ReturnMemory();
                 }
                 else Owner.Ring.SetKeep(Owner.Leases.Max(l => l.KeepSeconds));
             }
         }
     }
+
+    /// <summary>Duża tablica bufora (do ~60 MB) wraca do systemu od razu, a nie przy kolejnym sprzątaniu pamięci.</summary>
+    private static void ReturnMemory() => _ = Task.Run(() =>
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+    });
 
     /// <summary>Liczba otwartych przechwytywań dźwięku komputera (pomiary, testy).</summary>
     internal static int OpenCount { get { lock (Gate) return Rings.Count; } }
