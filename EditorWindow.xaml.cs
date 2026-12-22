@@ -174,39 +174,46 @@ public partial class EditorWindow : Window
         _ = EnsureDenoisedAsync();
     }
 
+    /// <summary>
+    /// Odsłuch 8 s od bieżącego miejsca: dźwięk tak, jak będzie w wyniku (suwaki, wyciszenie, odszumianie).
+    /// Podgląd wideo gra ścieżkę „mix” z nagrania – suwaków nie da się w nim usłyszeć na żywo, stąd ten przycisk.
+    /// </summary>
     private async void ListenMic_Click(object sender, RoutedEventArgs e)
     {
         if (_listenOut != null) { StopListening(); return; }
-        if (_tracks?.Mic is not { } mic) return;
+        if (_tracks is not { HasSeparate: true }) return;
         try
         {
-            ListenMicButton.Content = "\uE71A";
-            string? file = DenoiseBox.IsChecked == true ? (_denoisedMic ?? await EnsureDenoisedAsync()) : null;
-            file ??= await Task.Run(async () =>
-            {
-                var raw = Path.Combine(Path.GetDirectoryName(_recording)!, "mikrofon_surowy.wav");
-                if (!File.Exists(raw))
-                    await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-hide_banner", "-loglevel", "error", "-i", _recording, "-map", $"0:a:{mic}", "-ac", "1", "-ar", "48000", raw });
-                return raw;
-            });
-            if (!File.Exists(file)) { StopListening(); return; }
-            var reader = new NAudio.Wave.WaveFileReader(file) { CurrentTime = Player.Position };
-            var vol = new NAudio.Wave.SampleProviders.VolumeSampleProvider(NAudio.Wave.WaveExtensionMethods.ToSampleProvider(reader)) { Volume = (float)Math.Min(2, MicVolSlider.Value / 100) };
-            var piece = new NAudio.Wave.SampleProviders.OffsetSampleProvider(vol) { Take = TimeSpan.FromSeconds(8) };
-            _listenOut = new NAudio.Wave.WasapiOut(NAudio.CoreAudioApi.AudioClientShareMode.Shared, 100);
-            _listenOut.Init(new NAudio.Wave.SampleProviders.SampleToWaveProvider(piece));
-            _listenOut.PlaybackStopped += (_, _) => { reader.Dispose(); Dispatcher.BeginInvoke(StopListening); };
+            ListenMicButton.Content = SysListenButton.Content = "\uE71A";
             PausePlayback();
+            if (DenoiseBox.IsChecked == true && _tracks.Mic != null && _denoisedMic == null) _denoisedMic = await (_denoiseTask ?? EnsureDenoisedAsync());
+            var mix = CurrentMix()!;
+            double at = Player.Position.TotalSeconds;
+            var wav = Path.Combine(Path.GetDirectoryName(_recording)!, "odsluch.wav");
+            var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-ss", FFmpeg.Inv(at, "0.000"), "-t", "8", "-i", _recording };
+            int micIn = -1;
+            if (mix.MicFile != null) { args.AddRange(new[] { "-ss", FFmpeg.Inv(at, "0.000"), "-t", "8", "-i", mix.MicFile }); micIn = 1; }
+            var graph = mix.Graph(null, micIn);
+            if (mix.AllMuted) { StopListening(); return; }
+            if (graph != null) args.AddRange(new[] { "-filter_complex", graph, "-map", "[aout]" });
+            else args.AddRange(new[] { "-map", "0:a:0" });
+            args.AddRange(new[] { "-ac", "2", "-ar", "48000", wav });
+            var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, args);
+            if (r.ExitCode != 0 || !File.Exists(wav) || _tracks == null) { StopListening(); return; }
+            var reader = new NAudio.Wave.WaveFileReader(wav);
+            _listenOut = new NAudio.Wave.WasapiOut(NAudio.CoreAudioApi.AudioClientShareMode.Shared, 100);
+            _listenOut.Init(reader);
+            _listenOut.PlaybackStopped += (_, _) => { reader.Dispose(); Dispatcher.BeginInvoke(StopListening); };
             _listenOut.Play();
         }
-        catch (Exception ex) { Log.Write("odsłuch mikrofonu: " + ex.Message); StopListening(); }
+        catch (Exception ex) { Log.Write("odsłuch: " + ex.Message); StopListening(); }
     }
 
     private void StopListening()
     {
         var o = _listenOut; _listenOut = null;
         try { o?.Stop(); o?.Dispose(); } catch { }
-        ListenMicButton.Content = "\uE768";
+        ListenMicButton.Content = SysListenButton.Content = "\uE768";
     }
 
     /// <summary>Pokazuje suwaki tylko dla ścieżek, które są w pliku.</summary>
