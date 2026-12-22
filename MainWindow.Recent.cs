@@ -54,6 +54,11 @@ public partial class MainWindow
         (Application.Current as App)?.UpdateTrayRecent(entries.Count > 0);
     }
 
+#if DEBUG
+    internal List<(string Tip, Button B)> TestRecentButtons() =>
+        RecentPanel.Children.OfType<DockPanel>().FirstOrDefault()?.Children.OfType<Button>().Select(b => (b.ToolTip?.ToString() ?? "", b)).ToList() ?? new();
+#endif
+
     private static string When(DateTime t) =>
         t.Date == DateTime.Today ? $"dziś {t:HH:mm}" : t.Date == DateTime.Today.AddDays(-1) ? $"wczoraj {t:HH:mm}" : t.ToString("d MMM HH:mm", CultureInfo.CurrentCulture);
 }

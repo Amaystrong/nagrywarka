@@ -12,7 +12,8 @@ namespace Nagrywarka;
 public static class RecentFiles
 {
     public const int Keep = 5;
-    public static string Root => Path.Combine(TempFiles.Root, "ostatnie");
+    // testy (tylko Debug) mają własny folder – nigdy nie wypychają prawdziwych „Ostatnich nagrań” użytkownika
+    public static string Root => Path.Combine(TempFiles.Root, App.TestMode ? "ostatnie-test" : "ostatnie");
     private static string OldRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nagrywarka", "ostatnie");
 
     /// <summary>Przenosi wpisy z 1.7.0–1.7.1 (%LOCALAPPDATA%) do %TEMP%. Wołane przy starcie.</summary>
@@ -122,16 +123,30 @@ public static class RecentFiles
 
     // ---------- działania (okno główne, zasobnik) ----------
 
-    public static void Copy(Entry e) => ClipboardHelper.CopyFiles(e.Files);
+    public static void Copy(Entry e)
+    {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("kopiuj"); return; }
+#endif
+        ClipboardHelper.CopyFiles(e.Files);
+    }
 
     public static void ShowInFolder(Entry e)
     {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("pokaz"); return; }
+#endif
+
         if (e.Exists) System.Diagnostics.Process.Start(Native.ExplorerPath, $"/select,\"{e.Files[0]}\"");
     }
 
     /// <summary>Zapisz jako… – jeden plik: wybór nazwy; kilka części: wybór folderu.</summary>
     public static bool SaveAs(Entry e, System.Windows.Window? owner, string initialFolder)
     {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("zapisz"); return false; }
+#endif
+
         string startDir = Directory.Exists(initialFolder) ? initialFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         try
         {

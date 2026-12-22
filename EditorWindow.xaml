@@ -4,6 +4,30 @@
         xmlns:local="clr-namespace:Nagrywarka"
         Title="Nagrywarka — przytnij i wyślij" Width="980" Height="780" MinWidth="720" MinHeight="680"
         WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <!-- mały przycisk-pigułka (GIF | WebP); tło ustawiane w kodzie (wybrany = kolor akcentu) -->
+        <Style x:Key="FormatPill" TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="9,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="{StaticResource ControlBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.85"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="White"/><Setter TargetName="Bd" Property="BorderThickness" Value="1"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
@@ -146,14 +170,11 @@
                                 <TextBlock Text="GIF / WebP" FontWeight="SemiBold" FontSize="14"/>
                                 <TextBlock x:Name="GifCardText" Text="animacja" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
                                 <StackPanel x:Name="AnimFormatPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,3,0,0">
-                                    <Border x:Name="AnimGifButton" CornerRadius="5" Padding="9,2" Cursor="Hand" Tag="gif" MouseLeftButtonUp="AnimFormat_Click"
-                                            ToolTip="GIF – odtwarza się wszędzie">
-                                        <TextBlock Text="GIF" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
-                                    </Border>
-                                    <Border x:Name="AnimWebpButton" CornerRadius="5" Padding="9,2" Margin="4,0,0,0" Cursor="Hand" Tag="webp" MouseLeftButtonUp="AnimFormat_Click"
-                                            ToolTip="WebP – ostrzejszy i płynniejszy przy tym samym rozmiarze">
-                                        <TextBlock Text="WebP" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
-                                    </Border>
+                                    <!-- prawdziwe przyciski: same przejmują mysz, więc kliknięcie nie trafia do karty pod spodem (błąd 1.7.3–1.7.4) -->
+                                    <Button x:Name="AnimGifButton" Style="{StaticResource FormatPill}" Content="GIF" Tag="gif" Click="AnimFormat_Click"
+                                            ToolTip="GIF – odtwarza się wszędzie"/>
+                                    <Button x:Name="AnimWebpButton" Style="{StaticResource FormatPill}" Content="WebP" Tag="webp" Margin="4,0,0,0" Click="AnimFormat_Click"
+                                            ToolTip="WebP – ostrzejszy i płynniejszy przy tym samym rozmiarze"/>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>

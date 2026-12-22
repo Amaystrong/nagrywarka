@@ -725,6 +725,12 @@ public partial class EditorWindow : Window
     internal double TestPlayerPosition => Player.Position.TotalSeconds;
     internal bool TestPlaying => _playing;
     internal void TestRefreshCards() => UpdateCustomCard();
+    internal bool TestAnimHighlighted(string f) =>
+        ((f == "webp" ? AnimWebpButton : AnimGifButton).Background as SolidColorBrush)?.Color == ((SolidColorBrush)Application.Current.Resources["AccentBrush"]).Color;
+    internal FrameworkElement TestCropToggle() => _toolCrop!;
+    internal bool TestCropActive => Crop.Active;
+    internal MenuItem TestShareMenuItem() => MoreButton.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header.ToString()!.StartsWith("Udostępnij"));
+    internal async Task<string?> TestConvertAsync() { await ConvertAsync(); return _result; }
     internal void TestSeek(double t) { PausePlayback(); SeekTo(t); }
     internal double TestTrimEnd => Timeline.End;
     internal bool TestMuted => Player.IsMuted;
@@ -981,6 +987,10 @@ public partial class EditorWindow : Window
 
     private async void ShareLink_Click(object sender, RoutedEventArgs e)
     {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("udostepnij"); return; }
+#endif
+
         PausePlayback();
         var files = _resultFiles.Count > 0 && !_resultStale && _resultFiles.All(File.Exists) ? _resultFiles
                   : RecentFiles.Latest?.Files.ToList();
@@ -995,6 +1005,10 @@ public partial class EditorWindow : Window
 
     private void CopyLast_Click(object sender, RoutedEventArgs e)
     {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("kopiuj-ostatnie"); return; }
+#endif
+
         if (RecentFiles.Latest is not { } r) { UpdateCopyLast(); return; }
         RecentFiles.Copy(r); // wszystkie części, gdy film był podzielony
         SetStatus(StatusKind.Success, $"Skopiowano do schowka: {r.Name} – wklej Ctrl+V");

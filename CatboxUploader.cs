@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Windows;
@@ -89,6 +89,10 @@ public static class CatboxUploader
     /// </summary>
     public static async Task<List<string>?> ShareAsync(IReadOnlyList<string> files, AppSettings settings, Window? owner)
     {
+#if DEBUG
+        if (App.TestDryRun is { } dry) { dry.Add("udostepnij"); return null; }
+#endif
+
         if (!settings.CatboxAccepted)
         {
             var ok = await DarkDialog.ShowAsync(owner,

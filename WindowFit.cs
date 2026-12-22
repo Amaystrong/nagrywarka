@@ -89,6 +89,7 @@ public static class WindowFit
     public static void Apply(Window window)
     {
         if (!window.IsVisible || window.WindowState != WindowState.Normal) return;
+        if (App.TestMode && window.Left < -10000) return; // okna testowe celowo poza ekranem
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r)) return;
         var win = new Box(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
