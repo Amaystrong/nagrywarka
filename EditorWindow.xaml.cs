@@ -105,8 +105,14 @@ public partial class EditorWindow : Window
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
         PreviewKeyDown += OnKey;
+        // w wąskim oknie karty celu w dwóch rzędach (3 + 2) – napisy się nie ucinają
+        SizeChanged += (_, _) => CardsGrid.Columns = ActualWidth < 900 ? 3 : 5;
+        RecentFiles.Changed += UpdateCopyLast;
+        Closed += (_, _) => RecentFiles.Changed -= UpdateCopyLast;
+        Loaded += (_, _) => UpdateCopyLast();
         Activated += (_, _) =>
         {
+            UpdateCopyLast();
             // ustawienia (także cel) mogły się zmienić w oknie głównym
             if (_cts == null && _settings.Target != CurrentCardTarget())
             {
@@ -166,7 +172,7 @@ public partial class EditorWindow : Window
             Player.Pause(); // przy LoadedBehavior=Manual otwiera plik i pokazuje pierwszą klatkę
         }
         _timer.Start();
-        Activate();
+        if (!App.TestMode) Activate(); // testy pamięci: okno poza ekranem nie zabiera fokusu
 
         if (_settings.ConvertImmediately) await ConvertAsync();
     }
@@ -718,6 +724,7 @@ public partial class EditorWindow : Window
     internal double TestPosition => Timeline.Position;
     internal double TestPlayerPosition => Player.Position.TotalSeconds;
     internal bool TestPlaying => _playing;
+    internal void TestRefreshCards() => UpdateCustomCard();
     internal void TestSeek(double t) { PausePlayback(); SeekTo(t); }
     internal double TestTrimEnd => Timeline.End;
     internal bool TestMuted => Player.IsMuted;
@@ -947,6 +954,37 @@ public partial class EditorWindow : Window
         CustomCardText.Text = _settings.Target == TargetPlatform.Custom || _settings.CustomLimitMb != 50
             ? $"{_settings.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture)} MB"
             : "Ustaw limit";
+        // karta „GIF / WebP”: przełącznik formatu widoczny, gdy karta jest wybrana (zapamiętywany w ustawieniach)
+        bool gif = GifCard.IsChecked == true;
+        AnimFormatPanel.Visibility = gif ? Visibility.Visible : Visibility.Collapsed;
+        GifCardText.Visibility = gif ? Visibility.Collapsed : Visibility.Visible;
+        bool webp = _settings.AnimationFormat == "webp";
+        var res = Application.Current.Resources;
+        AnimGifButton.Background = !webp ? (Brush)res["AccentBrush"] : (Brush)res["ControlBrush"];
+        AnimWebpButton.Background = webp ? (Brush)res["AccentBrush"] : (Brush)res["ControlBrush"];
+    }
+
+    private void AnimFormat_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string f }) return;
+        e.Handled = true;
+        if (_settings.AnimationFormat == f) return;
+        _settings.AnimationFormat = f;
+        _settings.Save();
+        UpdateCustomCard();
+        MarkStale();
+    }
+
+    // ---------- kopiuj ostatnie skonwertowane nagranie ----------
+
+    private void UpdateCopyLast() => CopyLastButton.IsEnabled = RecentFiles.Latest != null;
+
+    private void CopyLast_Click(object sender, RoutedEventArgs e)
+    {
+        if (RecentFiles.Latest is not { } r) { UpdateCopyLast(); return; }
+        RecentFiles.Copy(r); // wszystkie części, gdy film był podzielony
+        SetStatus(StatusKind.Success, $"Skopiowano do schowka: {r.Name} – wklej Ctrl+V");
+        Toast.Show(this, true, "Skopiowano ostatnie nagranie", r.Name, r.Files[0]);
     }
 
     private void CustomLimit_KeyDown(object sender, KeyEventArgs e)

@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Nagrywarka"
-        Title="Nagrywarka — przytnij i wyślij" Width="980" Height="780" MinWidth="720" MinHeight="600"
+        Title="Nagrywarka — przytnij i wyślij" Width="980" Height="780" MinWidth="720" MinHeight="680"
         WindowStartupLocation="CenterScreen">
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
         <Grid>
@@ -87,8 +87,8 @@
                 <Border Grid.Row="4" Height="1" Background="{StaticResource BorderBrush}" Margin="0,12,0,12"/>
 
                 <!-- Cel: karty -->
-                <UniformGrid Grid.Row="5" Rows="1" Columns="5">
-                    <RadioButton x:Name="DiscordCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="0,0,6,0" Checked="TargetCard_Checked">
+                <UniformGrid x:Name="CardsGrid" Grid.Row="5" Columns="5" Margin="-3,-3,-3,-3">
+                    <RadioButton x:Name="DiscordCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="{StaticResource DiscordLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
@@ -97,7 +97,7 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="MessengerCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked">
+                    <RadioButton x:Name="MessengerCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="{StaticResource MessengerLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
@@ -106,7 +106,7 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="CustomCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked">
+                    <RadioButton x:Name="CustomCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
                                 <TextBlock Text="&#xE9E9;" Style="{StaticResource IconText}" Foreground="{StaticResource AccentLightBrush}"/>
@@ -122,7 +122,7 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="NoLimitCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked"
+                    <RadioButton x:Name="NoLimitCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3" Checked="TargetCard_Checked"
                                  ToolTip="Bez limitu rozmiaru – jakość według wybranego kodeka, plik może być duży">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
@@ -135,16 +135,26 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="GifCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked"
-                                 ToolTip="Animacja bez dźwięku – odtwarza się sama w Discordzie i Messengerze. Rozmiar dobierany automatycznie (do 20 MB).">
+                    <RadioButton x:Name="GifCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3" Checked="TargetCard_Checked"
+                                 ToolTip="Animacja bez dźwięku – odtwarza się sama w Discordzie i Messengerze. GIF działa wszędzie, WebP jest ostrzejszy przy tym samym rozmiarze. Rozmiar dobierany automatycznie (do 20 MB).">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
                                 <TextBlock Text="GIF" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Foreground="{StaticResource AccentLightBrush}"/>
                             </Border>
                             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="GIF" FontWeight="SemiBold" FontSize="14"/>
-                                <TextBlock Text="animacja" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                                <TextBlock Text="GIF / WebP" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock x:Name="GifCardText" Text="animacja" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                                <StackPanel x:Name="AnimFormatPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,3,0,0">
+                                    <Border x:Name="AnimGifButton" CornerRadius="5" Padding="9,2" Cursor="Hand" Tag="gif" MouseLeftButtonUp="AnimFormat_Click"
+                                            ToolTip="GIF – odtwarza się wszędzie">
+                                        <TextBlock Text="GIF" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
+                                    </Border>
+                                    <Border x:Name="AnimWebpButton" CornerRadius="5" Padding="9,2" Margin="4,0,0,0" Cursor="Hand" Tag="webp" MouseLeftButtonUp="AnimFormat_Click"
+                                            ToolTip="WebP – ostrzejszy i płynniejszy przy tym samym rozmiarze">
+                                        <TextBlock Text="WebP" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
+                                    </Border>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
@@ -204,7 +214,9 @@
                                      Minimum="0" Maximum="100" Visibility="Collapsed" Foreground="White" IsHitTestVisible="False"/>
                     </Grid>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
-                        <Button x:Name="SaveButton" Style="{StaticResource IconButton}" Width="46" Height="46" Content="&#xE74E;"
+                        <Button x:Name="CopyLastButton" Style="{StaticResource IconButton}" Width="46" Height="46" Content="&#xE8C8;"
+                                Click="CopyLast_Click" IsEnabled="False" ToolTip="Kopiuj ostatnie skonwertowane nagranie"/>
+                        <Button x:Name="SaveButton" Style="{StaticResource IconButton}" Width="46" Height="46" Margin="6,0,0,0" Content="&#xE74E;"
                                 Click="SaveButton_Click" IsEnabled="False" ToolTip="Zapisz jako…"/>
                         <Button x:Name="ShowFolderButton" Style="{StaticResource IconButton}" Width="46" Height="46" Margin="6,0,0,0" Content="&#xE838;"
                                 Click="ShowFolderButton_Click" IsEnabled="False" ToolTip="Pokaż plik"/>
