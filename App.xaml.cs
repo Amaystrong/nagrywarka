@@ -29,6 +29,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
 #if DEBUG
+        Mark("OnStartup: początek");
         TestMode = e.Args.Any(a => (a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-powtorka", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-wyjscie", StringComparison.OrdinalIgnoreCase))
             || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase));
         // testy bez okien (--test-170) działają obok zainstalowanej Nagrywarki: własny mutex, bez autostartu i bez „pokaż okno”
@@ -80,10 +81,19 @@ public partial class App : Application
         FFmpeg.Locate();
         if (!TestMode) RecentFiles.MigrateFromOldLocation(); // 1.7.2: gotowe pliki z powrotem w %TEMP% (jak w 1.6.5)
         TempFiles.Cleanup();
+#if DEBUG
+        Mark("FFmpeg.Locate + sprzątanie");
+#endif
         base.OnStartup(e);
 
         _main = new MainWindow();
+#if DEBUG
+        Mark("MainWindow: konstruktor (XAML)");
+#endif
         new WindowInteropHelper(_main).EnsureHandle(); // SourceInitialized -> skrót zarejestrowany także przy ukrytym oknie
+#if DEBUG
+        Mark("MainWindow: uchwyt okna + skrót");
+#endif
         if (!SideBySide)
         {
             ApplyInstallerChoices(_main);
@@ -134,11 +144,13 @@ public partial class App : Application
         waiter.Start();
 
 #if DEBUG
+        Mark("OnStartup: okno główne i zasobnik utworzone");
         if (RunTestMode(e)) return; // tryby testowe (tylko kompilacja Debug)
 #endif
         if (!e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
             _main.Show();
         LogStartupTime();
+        FFmpeg.ProbeEncodersInBackground();
     }
 
     /// <summary>Czas od uruchomienia procesu do gotowości (ikona w zasobniku, skróty) – w log.txt, do porównań wydajności.</summary>

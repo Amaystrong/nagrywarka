@@ -146,8 +146,92 @@ public static class FFmpeg
         });
         var ok = r.ExitCode == 0;
         lock (EncoderCache) EncoderCache[encoder] = ok;
+        SaveEncoderCache();
         return ok;
     }
+
+    // ---- 1.7.7: wynik sprawdzenia enkoderów zapamiętany na dysku ----
+    // Ważny, dopóki nie zmieni się FFmpeg (rozmiar i data pliku) ani sterownik karty graficznej (wersje z rejestru).
+    private static string CacheFile => Path.Combine(Path.GetDirectoryName(AppSettings.FilePath)!, "enkodery.json");
+    private static string? _cacheKey;
+
+    private static string CacheKey()
+    {
+        if (_cacheKey != null) return _cacheKey;
+        var sb = new System.Text.StringBuilder();
+        try { var fi = new FileInfo(FfmpegPath!); sb.Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks); } catch { sb.Append('?'); }
+        try
+        {
+            // klasa „Display adapters” – każda karta ma podklucz 0000, 0001… z DriverVersion
+            using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            if (cls != null)
+                foreach (var name in cls.GetSubKeyNames().Where(n => n.All(char.IsDigit)).OrderBy(n => n))
+                {
+                    using var k = cls.OpenSubKey(name);
+                    if (k?.GetValue("DriverVersion") is string v) sb.Append('|').Append(k.GetValue("DriverDesc")).Append(' ').Append(v);
+                }
+        }
+        catch { sb.Append("|?"); }
+        return _cacheKey = sb.ToString();
+    }
+
+    private sealed class EncoderCacheFile { public string Key { get; set; } = ""; public Dictionary<string, bool> Encoders { get; set; } = new(); }
+
+    /// <summary>Wczytuje zapamiętany wynik (gdy FFmpeg i sterownik bez zmian) – wtedy konwersja nie czeka na próbne kodowania.</summary>
+    public static void LoadEncoderCache()
+    {
+        try
+        {
+            if (!File.Exists(CacheFile)) return;
+            var c = System.Text.Json.JsonSerializer.Deserialize<EncoderCacheFile>(File.ReadAllText(CacheFile));
+            if (c == null || c.Key != CacheKey()) return;
+            lock (EncoderCache) foreach (var kv in c.Encoders) EncoderCache.TryAdd(kv.Key, kv.Value);
+        }
+        catch { }
+    }
+
+    private static void SaveEncoderCache()
+    {
+        try
+        {
+            Dictionary<string, bool> copy;
+            lock (EncoderCache) copy = new(EncoderCache);
+            var json = System.Text.Json.JsonSerializer.Serialize(new EncoderCacheFile { Key = CacheKey(), Encoders = copy });
+            Directory.CreateDirectory(Path.GetDirectoryName(CacheFile)!);
+            var tmp = CacheFile + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, CacheFile, true);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Po starcie, w tle i na niskim priorytecie: sprawdza enkodery, których jeszcze nie ma w pamięci podręcznej
+    /// (pierwsze uruchomienie, nowy sterownik, nowy FFmpeg). Pierwsza konwersja nie czeka wtedy ~0,5 s na próby.
+    /// </summary>
+    public static void ProbeEncodersInBackground()
+    {
+        if (FfmpegPath == null) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                LoadEncoderCache();
+                await Task.Delay(3000);
+                foreach (var p in new[] { "av1", "hevc", "h264" })
+                    foreach (var s in new[] { "nvenc", "amf", "qsv" })
+                        await EncoderWorksAsync($"{p}_{s}");
+                foreach (var cpu in new[] { "libsvtav1", "libx265", "libx264" }) await EncoderWorksAsync(cpu);
+            }
+            catch { }
+        });
+    }
+
+#if DEBUG
+    internal static void TestClearEncoderCache() { lock (EncoderCache) EncoderCache.Clear(); _cacheKey = null; }
+    internal static string TestEncoderCacheFile => CacheFile;
+    internal static void TestSetCacheKey(string? k) => _cacheKey = k;
+#endif
 
     public static string Inv(double v, string format = "0.###") => v.ToString(format, CultureInfo.InvariantCulture);
 }
