@@ -16,7 +16,8 @@ public partial class App
     {
         int i = Array.FindIndex(e.Args, a => a.Equals("--test-dzwiek", StringComparison.OrdinalIgnoreCase));
         if (i < 0 || i + 1 >= e.Args.Length) return false;
-        _ = AudioTestAsync(e.Args[i + 1], e.Args.Skip(i + 2).Any(a => a == "dryf"));
+        if (e.Args.Skip(i + 2).Any(a => a == "aplikacja")) _ = AppAudioTestAsync(e.Args[i + 1]);
+        else _ = AudioTestAsync(e.Args[i + 1], e.Args.Skip(i + 2).Any(a => a == "dryf"));
         return true;
     }
 
@@ -44,6 +45,97 @@ public partial class App
         var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-" });
         var line = r.StdErr.Split('\n').FirstOrDefault(l => l.Contains("max_volume:"));
         return line == null ? double.NaN : double.Parse(line[(line.IndexOf(':') + 1)..].Replace("dB", "").Trim(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Dźwięk z jednej aplikacji bez słuchania czegokolwiek: drzewo procesów (cmd → cmd), ciągłość zapisu, gdy aplikacji nie ma
+    /// (sama cisza wg zegara), podłączenie do procesu testowego, który nic nie gra (łapie tylko ten proces), jego zamknięcie
+    /// i ponowne uruchomienie w trakcie. Nie dotyka mikrofonu ani dźwięku innych aplikacji.
+    /// </summary>
+    private async Task AppAudioTestAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var L = TestLog(dir, "test-aplikacja.txt");
+        int ok = 0, bad = 0;
+        void Check(bool c, string what) { if (c) ok++; else bad++; L((c ? "OK   " : "BŁĄD ") + what); }
+        var started = new List<System.Diagnostics.Process>();
+        System.Diagnostics.Process Spawn()
+        {
+            // drzewo: cmd (zewnętrzny) → cmd (wewnętrzny) → ping (czeka ~60 s)
+            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c cmd.exe /c ping -n 60 127.0.0.1 >nul")
+            { CreateNoWindow = true, UseShellExecute = false })!;
+            started.Add(p);
+            return p;
+        }
+        try
+        {
+            Check(ProcessLoopbackCapture.Supported, $"Windows {Environment.OSVersion.Version} obsługuje dźwięk aplikacji");
+            var outer = Spawn();
+            await Task.Delay(800);
+            var root = AppAudio.FindRootProcess("cmd");
+            Check(root != null, $"drzewo procesów: najstarszy cmd = {root}");
+            var pingRoot = AppAudio.FindRootProcess("PING");
+            Check(pingRoot != null, $"proces potomny (ping) znaleziony: {pingRoot}");
+            Check(AppAudio.FindRootProcess("nie-ma-takiego-programu") == null, "nieistniejący program → brak");
+            int playing = AppAudio.Playing().Count; // tylko liczba – bez nazw cudzych aplikacji w logu
+            L($"     aplikacje grające teraz: {playing} (lista działa)");
+
+            async Task<double> Record(string app, int ms, Func<Task>? during = null)
+            {
+                var wav = Path.Combine(dir, $"{app}-{ms}.wav");
+                var rec = AudioRecorder.SystemAudioFor(wav, app, m => L("     status: " + m));
+                rec.Start();
+                if (during != null) await during(); else await Task.Delay(ms);
+                await rec.StopAsync();
+                rec.Dispose();
+                return rec.DurationSeconds();
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double d1 = await Record("nie-ma-takiego-programu", 5000);
+            Check(Math.Abs(d1 - sw.Elapsed.TotalSeconds) < 0.25 && d1 > 4.7, $"aplikacja nie działa: {d1:0.00} s ciszy przy {sw.Elapsed.TotalSeconds:0.00} s zegara");
+            sw.Restart();
+            double d2 = await Record("PING", 4000);
+            Check(Math.Abs(d2 - sw.Elapsed.TotalSeconds) < 0.25 && d2 > 3.7, $"proces bez dźwięku (ping): {d2:0.00} s przy {sw.Elapsed.TotalSeconds:0.00} s");
+            // zamknięcie i ponowne uruchomienie w trakcie
+            sw.Restart();
+            double d3 = await Record("PING", 0, async () =>
+            {
+                await Task.Delay(2000);
+                foreach (var p in started) { try { p.Kill(true); } catch { } }
+                await Task.Delay(2500);
+                Spawn();
+                await Task.Delay(3000);
+            });
+            Check(Math.Abs(d3 - sw.Elapsed.TotalSeconds) < 0.3, $"zamknięcie i ponowne uruchomienie w trakcie: {d3:0.00} s przy {sw.Elapsed.TotalSeconds:0.00} s");
+            var log = File.ReadAllText(Path.Combine(dir, "test-aplikacja.txt"));
+            Check(log.Contains("zamknięty") && log.Split("nagrywam (proces").Length >= 3, "status: zamknięty → ponownie podłączony");
+
+            // okno główne poza ekranem: wybór źródła pod „Dźwięk z komputera” (powtórka wyłączona, żeby nic nie nagrywała)
+            var main = _main!;
+            var ms = (AppSettings)typeof(MainWindow).GetField("_settings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
+            ms.ReplayEnabled = false; ms.RecordSystemAudio = true; ms.SystemAudioApp = "";
+            main.ShowActivated = false; main.WindowStartupLocation = WindowStartupLocation.Manual; main.Left = -30000; main.Top = -30000;
+            main.Show();
+            await Task.Delay(1500);
+            var box = (System.Windows.Controls.ComboBox)main.FindName("AudioSourceBox");
+            var panel = (FrameworkElement)main.FindName("AudioSourcePanel");
+            var sysBox = (FrameworkElement)main.FindName("SystemAudioBox");
+            Check(panel.Visibility == Visibility.Visible && box.Items.Count >= 1 && ((System.Windows.Controls.ComboBoxItem)box.Items[0]).Tag as string == "", "„Skąd”: widoczne, pierwsza pozycja „Cały komputer”");
+            L($"     klik „Dźwięk z komputera”: {RoutedClick(sysBox)}");
+            Check(panel.Visibility == Visibility.Collapsed && !ms.RecordSystemAudio, "wyłączony dźwięk komputera → wybór źródła ukryty");
+            RoutedClick(sysBox);
+            Check(panel.Visibility == Visibility.Visible && ms.RecordSystemAudio, "włączony ponownie → wybór źródła widoczny");
+            ms.SystemAudioApp = "PING";
+            typeof(MainWindow).GetMethod("FillAudioSources", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(main, new object[] { false });
+            Check(box.SelectedItem is System.Windows.Controls.ComboBoxItem { Tag: "PING" }, "zapamiętana aplikacja, która teraz nie gra – na liście i wybrana");
+            box.SelectedIndex = 0;
+            Check(ms.SystemAudioApp == "", "wybór „Cały komputer” → ustawienie puste");
+        }
+        catch (Exception ex) { bad++; L("BŁĄD wyjątek: " + ex); }
+        foreach (var p in started) { try { p.Kill(true); } catch { } }
+        L($"koniec: {ok} OK, {bad} błędów");
+        _tray?.Dispose();
+        Environment.Exit(bad == 0 ? 0 : 1);
     }
 
     private async Task AudioTestAsync(string dir, bool drift)

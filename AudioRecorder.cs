@@ -61,6 +61,20 @@ public sealed class AudioRecorder : IDisposable
         return rec;
     }
 
+    /// <summary>1.8.0: dźwięk jednej aplikacji; bez obsługi w Windows (przed 2004) – cały komputer.</summary>
+    public static AudioRecorder SystemAudioFor(string path, string app, Action<string>? log = null)
+    {
+        if (string.IsNullOrEmpty(app)) return SystemAudio(path);
+        if (!ProcessLoopbackCapture.Supported)
+        {
+            log?.Invoke("dźwięk aplikacji: ta wersja Windows tego nie obsługuje – nagrywam cały komputer");
+            return SystemAudio(path);
+        }
+        var cap = new ProcessLoopbackCapture(app);
+        if (log != null) cap.Status += log;
+        return new AudioRecorder(cap, path, $"dźwięk aplikacji {app}");
+    }
+
     public static AudioRecorder Microphone(string path)
     {
         using var enumerator = new MMDeviceEnumerator();

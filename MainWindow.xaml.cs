@@ -598,6 +598,7 @@ public partial class MainWindow : Window
         var s = _settings;
         AutostartBox.IsChecked = s.StartWithWindows;
         SystemAudioBox.IsChecked = s.RecordSystemAudio;
+        FillAudioSources(false);
         MicBox.IsChecked = s.RecordMicrophone;
         CursorBox.IsChecked = s.ShowCursor;
         FxCursorBox.IsChecked = s.EffectCursor;
@@ -638,6 +639,7 @@ public partial class MainWindow : Window
         bool audioChanged = s.RecordSystemAudio != (SystemAudioBox.IsChecked == true) || s.RecordMicrophone != (MicBox.IsChecked == true);
         s.RecordSystemAudio = SystemAudioBox.IsChecked == true;
         s.RecordMicrophone = MicBox.IsChecked == true;
+        AudioSourcePanel.Visibility = s.RecordSystemAudio ? Visibility.Visible : Visibility.Collapsed;
         if (audioChanged && s.ReplayEnabled) _ = ApplyReplayAsync(); // powtórka nagrywa dźwięk wg tych samych ustawień
         s.ShowCursor = CursorBox.IsChecked == true;
         s.EffectCursor = FxCursorBox.IsChecked == true;

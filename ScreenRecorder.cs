@@ -36,7 +36,7 @@ public sealed class ScreenRecorder : IDisposable
     public async Task StartAsync()
     {
         // 1) Dźwięk startuje pierwszy; nadmiar z początku jest potem obcinany (wyrównanie do końca nagrania).
-        if (_settings.RecordSystemAudio) TryStartAudio(() => AudioRecorder.SystemAudio(Path.Combine(_sessionDir, "system.wav")));
+        if (_settings.RecordSystemAudio) TryStartAudio(() => AudioRecorder.SystemAudioFor(Path.Combine(_sessionDir, "system.wav"), _settings.SystemAudioApp, m => Nagrywarka.Log.Write("nagrywanie: " + m)));
         if (_settings.RecordMicrophone) TryStartAudio(() => AudioRecorder.Microphone(Path.Combine(_sessionDir, "mikrofon.wav")));
 
         // 2) Obraz: próbujemy kolejnych metod, aż któraś zacznie dostarczać klatki.

@@ -86,6 +86,12 @@
                             <TextBlock Text="Na pasku „Nagraj” możesz je zmienić tylko dla jednego nagrania." FontSize="12" Margin="0,-4,0,6" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
                             <CheckBox x:Name="AutostartBox" Click="Setting_Changed" Content="Uruchamiaj z Windows w tle (skrót działa zawsze)"/>
                             <CheckBox x:Name="SystemAudioBox" Content="Dźwięk z komputera (system)" Click="Setting_Changed"/>
+                            <!-- 1.8.0: cały komputer albo jedna aplikacja (np. tylko przeglądarka, bez gry) -->
+                            <DockPanel x:Name="AudioSourcePanel" Margin="26,2,0,4">
+                                <TextBlock Text="Skąd" Width="124" Style="{StaticResource Label}"/>
+                                <ComboBox x:Name="AudioSourceBox" SelectionChanged="AudioSource_Changed" DropDownOpened="AudioSource_DropDownOpened"
+                                          ToolTip="Cały komputer albo tylko jedna aplikacja z tych, które teraz grają (lista odświeża się po rozwinięciu)"/>
+                            </DockPanel>
                             <CheckBox x:Name="MicBox" Content="Mikrofon" Click="Setting_Changed"/>
                             <CheckBox x:Name="CursorBox" Content="Pokaż kursor myszy" Click="Setting_Changed"/>
                             <DockPanel Margin="0,6,0,0">

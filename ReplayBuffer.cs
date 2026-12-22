@@ -80,7 +80,7 @@ public sealed class ReplayBuffer : IDisposable
 
         // dźwięk do bufora w pamięci (system / mikrofon wg ustawień)
         double keep = _settings.ReplaySeconds + 6; // długość + zapas na opóźnienie zapisu
-        if (_settings.RecordSystemAudio) TryAddAudio(() => AudioRing.SystemAudio(_clock, keep));
+        if (_settings.RecordSystemAudio) TryAddAudio(() => AudioRing.SystemAudioFor(_clock, keep, _settings.SystemAudioApp));
         if (_settings.RecordMicrophone) TryAddAudio(() => AudioRing.Microphone(_clock, keep));
 
         _restarts = 0;
@@ -428,6 +428,15 @@ internal sealed class AudioRing : IDisposable
         }
         catch { ring._silence?.Dispose(); ring._silence = null; }
         return ring;
+    }
+
+    /// <summary>1.8.0: dźwięk jednej aplikacji (bez obsługi w Windows – cały komputer).</summary>
+    public static AudioRing SystemAudioFor(Stopwatch clock, double keep, string app)
+    {
+        if (string.IsNullOrEmpty(app) || !ProcessLoopbackCapture.Supported) return SystemAudio(clock, keep);
+        var cap = new ProcessLoopbackCapture(app);
+        cap.Status += m => Log.Write("powtórka: " + m);
+        return new AudioRing(cap, clock, keep);
     }
 
     public static AudioRing Microphone(Stopwatch clock, double keep)

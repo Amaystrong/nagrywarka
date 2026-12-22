@@ -12,6 +12,8 @@ public sealed class AppSettings
     // Nagrywanie
     public bool RecordSystemAudio { get; set; } = true;
     public bool RecordMicrophone { get; set; } = false;
+    /// <summary>1.8.0: dźwięk tylko z tej aplikacji (nazwa procesu, np. „chrome”); pusty = cały komputer.</summary>
+    public string SystemAudioApp { get; set; } = "";
     public bool ShowCursor { get; set; } = true;
 
     // Efekty do poradników (widoczne na nagraniu) – domyślnie wyłączone
