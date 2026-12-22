@@ -505,11 +505,24 @@ public static class VideoConverter
             .Select(o => (o.Png, S: Math.Max(0, o.Start - req.TrimStart), E: o.End - req.TrimStart))
             .Where(o => o.E > 0 && o.S < req.TrimEnd - req.TrimStart && File.Exists(o.Png))
             .ToList();
-        // 1.8.0: suwaki głośności – dźwięk z osobnych ścieżek przez filter_complex ([aout])
-        var audioGraph = mapAudio ? req.Mix?.Graph(AtempoChain(req.Speed)) : null;
+        // 1.8.0: suwaki głośności – dźwięk z osobnych ścieżek przez filter_complex ([aout]);
+        // odszumiony mikrofon to dodatkowe wejście (po rysunkach), przycięte jak film
+        int micInput = -1;
+        if (mapAudio && req.Mix?.MicFile is { } micFile && File.Exists(micFile))
+        {
+            micInput = 1 + overlays.Count;
+        }
+        var audioGraph = mapAudio ? req.Mix?.Graph(AtempoChain(req.Speed), micInput) : null;
+        void AddMicInput()
+        {
+            if (micInput < 0) return;
+            if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
+            args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Mix!.MicFile! });
+        }
         string audioMap = audioGraph != null ? "[aout]" : "0:a:0?";
         if (overlays.Count == 0)
         {
+            AddMicInput();
             args.AddRange(new[] { "-map", "0:v:0" });
             if (audioGraph != null) args.AddRange(new[] { "-filter_complex", audioGraph });
             if (mapAudio) args.AddRange(new[] { "-map", audioMap });
@@ -518,6 +531,7 @@ public static class VideoConverter
         else
         {
             foreach (var o in overlays) args.AddRange(new[] { "-i", o.Png });
+            AddMicInput();
             var fc = new System.Text.StringBuilder();
             string prev = "[0:v]";
             for (int i = 0; i < overlays.Count; i++)

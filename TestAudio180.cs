@@ -17,6 +17,7 @@ public partial class App
         int i = Array.FindIndex(e.Args, a => a.Equals("--test-dzwiek", StringComparison.OrdinalIgnoreCase));
         if (i < 0 || i + 1 >= e.Args.Length) return false;
         if (e.Args.Skip(i + 2).Any(a => a == "aplikacja")) _ = AppAudioTestAsync(e.Args[i + 1]);
+        else if (e.Args.Skip(i + 2).FirstOrDefault(a => a.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) is { } speech) _ = DenoiseTestAsync(e.Args[i + 1], speech);
         else _ = AudioTestAsync(e.Args[i + 1], e.Args.Skip(i + 2).Any(a => a == "dryf"));
         return true;
     }
@@ -138,6 +139,94 @@ public partial class App
         Environment.Exit(bad == 0 ? 0 : 1);
     }
 
+    /// <summary>
+    /// Odszumianie na sztucznej próbce: mowa z syntezatora Windows (nie nagranie użytkownika) + szum wentylatora (szum różowy
+    /// i brązowy) + buczenie 50 Hz. Mierzy: o ile spadł sam szum (plik z samym szumem), czy mowa nie straciła głośności,
+    /// zostawia pliki „przed/po” do odsłuchu. Każda dostępna metoda (bez pobierania: tylko podstawowa FFmpeg).
+    /// </summary>
+    private async Task DenoiseTestAsync(string dir, string speech)
+    {
+        Directory.CreateDirectory(dir);
+        var L = TestLog(dir, "test-odszumianie.txt");
+        int ok = 0, bad = 0;
+        void Check(bool c, string what) { if (c) ok++; else bad++; L((c ? "OK   " : "BŁĄD ") + what); }
+        try
+        {
+            double len = await FFmpeg.GetDurationAsync(speech) + 1;
+            var noise = Path.Combine(dir, "szum.wav");
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"anoisesrc=c=pink:a=0.03:d={FFmpeg.Inv(len)}:r=48000",
+                "-f", "lavfi", "-i", $"anoisesrc=c=brown:a=0.05:d={FFmpeg.Inv(len)}:r=48000", "-f", "lavfi", "-i", $"sine=f=50:sample_rate=48000:d={FFmpeg.Inv(len)}",
+                "-filter_complex", "[2:a]volume=0.15[h];[0:a][1:a][h]amix=inputs=3:normalize=0", "-ac", "1", noise);
+            var clean = Path.Combine(dir, "mowa.wav");
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", speech, "-af", $"aresample=48000,apad=whole_dur={FFmpeg.Inv(len)}", "-ac", "1", clean);
+            var noisy = Path.Combine(dir, "PRZED_mowa_z_szumem.wav");
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", clean, "-i", noise, "-filter_complex", "amix=inputs=2:normalize=0:duration=first", "-ac", "1", noisy);
+            // „nagranie” jak z Nagrywarki: mix + system (cisza) + mic
+            async Task<string> Rec(string mic, string name)
+            {
+                var v = Path.Combine(dir, "obraz.mp4");
+                if (!File.Exists(v)) await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"color=c=gray:s=640x360:r=30:d={FFmpeg.Inv(len)}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", v);
+                var silent = Path.Combine(dir, "cisza.wav");
+                if (!File.Exists(silent)) await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"anullsrc=r=48000:cl=stereo", "-t", FFmpeg.Inv(len), silent);
+                var sess = Path.Combine(dir, name); Directory.CreateDirectory(sess);
+                var rec = Path.Combine(sess, "nagranie.mp4");
+                var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", silent, "-i", mic, "-map", "0:v:0" };
+                AudioTracks.AddMux(args, new List<(int, string)> { (1, AudioTracks.System), (2, AudioTracks.Mic) });
+                args.AddRange(new[] { "-c:v", "copy", "-shortest", rec });
+                await Ff(args.ToArray());
+                return rec;
+            }
+            async Task<double> Mean(string f)
+            {
+                var r = await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-hide_banner", "-nostats", "-i", f, "-af", "volumedetect", "-f", "null", "-" });
+                var line = r.StdErr.Split('\n').First(l => l.Contains("mean_volume:"));
+                return double.Parse(line[(line.IndexOf(':') + 1)..].Replace("dB", "").Trim(), CultureInfo.InvariantCulture);
+            }
+            var recNoise = await Rec(noise, "sam-szum");
+            var recNoisy = await Rec(noisy, "mowa-z-szumem");
+            var recClean = await Rec(clean, "czysta-mowa");
+            var methods = new List<MicDenoiser.Method> { MicDenoiser.Method.Basic };
+            if (File.Exists(MicDenoiser.RnnModel)) methods.Add(MicDenoiser.Method.RNNoise);
+            if (File.Exists(MicDenoiser.DeepFilterExe)) methods.Add(MicDenoiser.Method.DeepFilterNet);
+            L($"     dostępne metody: {string.Join(", ", methods.Select(MicDenoiser.Describe))}; najlepsza: {MicDenoiser.Describe(MicDenoiser.Best)}");
+            double n0 = await Mean(noise), s0 = await Mean(clean);
+            MicDenoiser.TestSkipLeveling = true;
+            foreach (var m in methods)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var nOut = await MicDenoiser.DenoiseAsync(recNoise, 2, 1.0, m);
+                var sOut = await MicDenoiser.DenoiseAsync(recClean, 2, 1.0, m);
+                var after = await MicDenoiser.DenoiseAsync(recNoisy, 2, 1.0, m);
+                double n1 = await Mean(nOut), s1 = await Mean(sOut);
+                // wyrównanie głośności podnosi też szum – liczy się różnica: mowa – szum
+                double gain = (s1 - s0) - (n1 - n0);
+                L($"     {MicDenoiser.Describe(m)}: szum {n0:0.0} → {n1:0.0} dB, czysta mowa {s0:0.0} → {s1:0.0} dB, w {sw.Elapsed.TotalSeconds:0.0} s");
+                double need = m == MicDenoiser.Method.Basic ? 6 : 15;
+                Check(gain > need, $"{MicDenoiser.Describe(m)}: przewaga mowy nad szumem wzrosła o {gain:0.0} dB (wymagane > {need})");
+            }
+            MicDenoiser.TestSkipLeveling = false;
+            foreach (var d in Directory.GetDirectories(dir)) foreach (var f in Directory.GetFiles(d, "mikrofon_odszumiony_*")) File.Delete(f);
+            foreach (var m in methods)
+                File.Copy(await MicDenoiser.DenoiseAsync(recNoisy, 2, 1.0, m), Path.Combine(dir, $"PO_{MicDenoiser.Describe(m).Split(' ')[0]}.wav"), true);
+            // surowy mikrofon zostaje w nagraniu; konwersja z odszumionym
+            var info = await MediaInfo.ProbeAsync(recNoisy);
+            Check(info.Tracks.Mic == 2, "surowy mikrofon nadal w nagraniu (ścieżka „mic”)");
+            var micFile = await MicDenoiser.DenoiseAsync(recNoisy, 2, 0.7);
+            var outF = Path.Combine(dir, "wynik-odszumiony.mp4");
+            await VideoConverter.ConvertAsync(new ConvertRequest(recNoisy, outF, 1, len - 1, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, 1,
+                AppSettings.Load().Window(TargetPlatform.Discord), null, null, new AudioMix(1, 1, info.Tracks.System, info.Tracks.Mic, micFile)), new Progress<ConvertProgress>(), CancellationToken.None);
+            var outRaw = Path.Combine(dir, "wynik-surowy.mp4");
+            await VideoConverter.ConvertAsync(new ConvertRequest(recNoisy, outRaw, 1, len - 1, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, 1,
+                AppSettings.Load().Window(TargetPlatform.Discord), null, null, null), new Progress<ConvertProgress>(), CancellationToken.None);
+            double dOut = await FFmpeg.GetDurationAsync(outF), dRaw = await FFmpeg.GetDurationAsync(outRaw);
+            Check(Math.Abs(dOut - dRaw) < 0.1, $"konwersja z odszumionym mikrofonem: {dOut:0.00} s (surowy {dRaw:0.00} s)");
+        }
+        catch (Exception ex) { bad++; L("BŁĄD wyjątek: " + ex); }
+        L($"koniec: {ok} OK, {bad} błędów");
+        _tray?.Dispose();
+        Environment.Exit(bad == 0 ? 0 : 1);
+    }
+
     private async Task AudioTestAsync(string dir, bool drift)
     {
         Directory.CreateDirectory(dir);
@@ -247,6 +336,11 @@ public partial class App
                 Check(micSlider.Value == 100, $"przywrócenie mikrofonu → {micSlider.Value} %");
                 ((System.Windows.Controls.Slider)F(e1, "SysVolSlider")).Value = 150;
                 Check(((System.Windows.Controls.TextBlock)F(e1, "SysVolText")).Text == "150 %" && e1.TestMix is { SystemVolume: 1.5 }, "suwak 150 % → opis i miks");
+                L($"     klik „Odszumianie”: {RoutedClick(F(e1, "DenoiseBox"))}");
+                for (int w = 0; w < 50 && e1.TestMix?.MicFile == null; w++) await Task.Delay(100);
+                Check(e1.TestMix?.MicFile is { } mf && File.Exists(mf), $"odszumianie w tle → miks z odszumionym mikrofonem ({Path.GetFileName(e1.TestMix?.MicFile ?? "brak")})");
+                RoutedClick(F(e1, "DenoiseBox"));
+                Check(e1.TestMix?.MicFile == null, "wyłączone odszumianie → surowy mikrofon");
                 Shut(e1);
                 var e2 = await Open(one);
                 Check(F(e2, "SysVolPanel").Visibility == Visibility.Collapsed && F(e2, "MicVolPanel").Visibility == Visibility.Visible, "tylko mikrofon: suwak dźwięku komputera ukryty");

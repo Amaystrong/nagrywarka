@@ -136,7 +136,78 @@ public partial class EditorWindow : Window
 #endif
     /// <summary>Głośności do konwersji; null = nagranie bez osobnych ścieżek (jak w 1.7.6).</summary>
     private AudioMix? CurrentMix() => _tracks is { HasSeparate: true } t
-        ? new AudioMix(SysVolSlider.Value / 100, MicVolSlider.Value / 100, t.System, t.Mic) : null;
+        ? new AudioMix(SysVolSlider.Value / 100, MicVolSlider.Value / 100, t.System, t.Mic,
+            DenoiseBox.IsChecked == true && t.Mic != null ? _denoisedMic : null) : null;
+
+    // ---- odszumianie mikrofonu ----
+    private string? _denoisedMic;
+    private Task<string?>? _denoiseTask;
+    private NAudio.Wave.WasapiOut? _listenOut;
+
+    private Task<string?> EnsureDenoisedAsync()
+    {
+        if (DenoiseBox.IsChecked != true || _tracks?.Mic is not { } mic) return Task.FromResult<string?>(null);
+        double strength = DenoiseSlider.Value / 100;
+        var task = _denoiseTask = Task.Run(async () =>
+        {
+            try { return (string?)await MicDenoiser.DenoiseAsync(_recording, mic, strength); }
+            catch (Exception ex) { Log.Write("odszumianie: " + ex.Message.Split('\n')[0]); return null; }
+        });
+        _ = task.ContinueWith(t => Dispatcher.BeginInvoke(() =>
+        {
+            if (_denoiseTask == task) { _denoisedMic = t.Result; MarkStale(); }
+        }));
+        return task;
+    }
+
+    private void Denoise_Changed(object sender, RoutedEventArgs e)
+    {
+        _denoisedMic = null;
+        _ = EnsureDenoisedAsync();
+        if (_cts == null) MarkStale();
+    }
+
+    private void DenoiseStrength_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsInitialized || DenoiseBox == null || DenoiseBox.IsChecked != true) return;
+        _denoisedMic = null;
+        _ = EnsureDenoisedAsync();
+    }
+
+    private async void ListenMic_Click(object sender, RoutedEventArgs e)
+    {
+        if (_listenOut != null) { StopListening(); return; }
+        if (_tracks?.Mic is not { } mic) return;
+        try
+        {
+            ListenMicButton.Content = "\uE71A";
+            string? file = DenoiseBox.IsChecked == true ? (_denoisedMic ?? await EnsureDenoisedAsync()) : null;
+            file ??= await Task.Run(async () =>
+            {
+                var raw = Path.Combine(Path.GetDirectoryName(_recording)!, "mikrofon_surowy.wav");
+                if (!File.Exists(raw))
+                    await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-hide_banner", "-loglevel", "error", "-i", _recording, "-map", $"0:a:{mic}", "-ac", "1", "-ar", "48000", raw });
+                return raw;
+            });
+            if (!File.Exists(file)) { StopListening(); return; }
+            var reader = new NAudio.Wave.WaveFileReader(file) { CurrentTime = Player.Position };
+            var vol = new NAudio.Wave.SampleProviders.VolumeSampleProvider(NAudio.Wave.WaveExtensionMethods.ToSampleProvider(reader)) { Volume = (float)Math.Min(2, MicVolSlider.Value / 100) };
+            var piece = new NAudio.Wave.SampleProviders.OffsetSampleProvider(vol) { Take = TimeSpan.FromSeconds(8) };
+            _listenOut = new NAudio.Wave.WasapiOut(NAudio.CoreAudioApi.AudioClientShareMode.Shared, 100);
+            _listenOut.Init(new NAudio.Wave.SampleProviders.SampleToWaveProvider(piece));
+            _listenOut.PlaybackStopped += (_, _) => { reader.Dispose(); Dispatcher.BeginInvoke(StopListening); };
+            PausePlayback();
+            _listenOut.Play();
+        }
+        catch (Exception ex) { Log.Write("odsłuch mikrofonu: " + ex.Message); StopListening(); }
+    }
+
+    private void StopListening()
+    {
+        var o = _listenOut; _listenOut = null;
+        try { o?.Stop(); o?.Dispose(); } catch { }
+        ListenMicButton.Content = "\uE768";
+    }
 
     /// <summary>Pokazuje suwaki tylko dla ścieżek, które są w pliku.</summary>
     private async Task LoadTracksAsync()
@@ -1127,6 +1198,15 @@ public partial class EditorWindow : Window
         Progress.Value = 0;
         LogBox.Clear();
         SetStatus(StatusKind.Busy, "Konwertowanie…");
+        StopListening();
+        if (DenoiseBox.IsChecked == true && _tracks?.Mic != null && _denoisedMic == null)
+        {
+            // odszumianie jeszcze trwa (albo nie startowało) – dokończ przed konwersją
+            SetStatus(StatusKind.Busy, $"Odszumiam mikrofon ({MicDenoiser.Describe(MicDenoiser.Best)})…");
+            _denoisedMic = await (_denoiseTask ?? EnsureDenoisedAsync());
+            if (_denoisedMic == null) AppendLog("Odszumianie nie wyszło – w wyniku surowy mikrofon.");
+            SetStatus(StatusKind.Busy, "Konwertowanie…");
+        }
 
         var target = _settings.Target;
         var suffix = target switch { TargetPlatform.Discord => "_discord", TargetPlatform.Messenger => "_messenger", TargetPlatform.Custom => "_limit", _ => "" };

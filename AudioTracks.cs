@@ -56,9 +56,10 @@ public static class AudioTracks
 }
 
 /// <summary>Głośność ścieżek w konwersji (1 = 100 %). Domyślnie null w ConvertRequest = bez zmian względem 1.7.6.</summary>
-public sealed record AudioMix(double SystemVolume, double MicVolume, int? SystemTrack, int? MicTrack)
+public sealed record AudioMix(double SystemVolume, double MicVolume, int? SystemTrack, int? MicTrack, string? MicFile = null)
 {
-    public bool IsDefault => Math.Abs(SystemVolume - 1) < 0.001 && Math.Abs(MicVolume - 1) < 0.001;
+    /// <summary>MicFile: odszumiony mikrofon (cały czas nagrania, WAV) zamiast ścieżki mikrofonu z pliku.</summary>
+    public bool IsDefault => Math.Abs(SystemVolume - 1) < 0.001 && Math.Abs(MicVolume - 1) < 0.001 && MicFile == null;
 
     /// <summary>Wszystkie istniejące ścieżki wyciszone – wynik bez dźwięku.</summary>
     public bool AllMuted => (SystemTrack != null || MicTrack != null)
@@ -68,7 +69,7 @@ public sealed record AudioMix(double SystemVolume, double MicVolume, int? System
     /// Fragment filter_complex dający [aout]: głośności, miks, ogranicznik (bez przesterowania przy 200 %), atempo.
     /// null = zwykła ścieżka 0 (jak w 1.7.6) – gdy suwaki w domyślnym położeniu.
     /// </summary>
-    public string? Graph(string? atempo)
+    public string? Graph(string? atempo, int micInput = -1)
     {
         if (IsDefault || (SystemTrack == null && MicTrack == null)) return null;
         var parts = new List<string>();
@@ -78,7 +79,9 @@ public sealed record AudioMix(double SystemVolume, double MicVolume, int? System
         void Add(int? track, double vol, string label)
         {
             if (track is not { } t || (vol <= 0.001 && !both)) return;
-            parts.Add($"[0:a:{t}]volume={vol.ToString("0.###", CultureInfo.InvariantCulture)}[{label}]");
+            // mikrofon z osobnego pliku (odszumiony): wejście micInput, przycięte tak samo jak film
+            string src = label == "am" && MicFile != null && micInput >= 0 ? $"[{micInput}:a]" : $"[0:a:{t}]";
+            parts.Add($"{src}volume={vol.ToString("0.###", CultureInfo.InvariantCulture)}[{label}]");
             labels.Add($"[{label}]");
         }
         Add(SystemTrack, SystemVolume, "as");

@@ -227,7 +227,16 @@
                                     ToolTip="Głośność w wyniku (100 % = bez zmian). Głośniej niż 100 % – bez przesterowania."/>
                             <TextBlock x:Name="MicVolText" Text="100 %" Width="44" TextAlignment="Right" VerticalAlignment="Center"
                                        Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                            <!-- odszumianie: jeden przełącznik + siła; surowy mikrofon zostaje, „Odsłuchaj” gra 8 s od bieżącego miejsca -->
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Height="30">
+                            <CheckBox x:Name="DenoiseBox" Content="Odszumianie" VerticalAlignment="Center" Click="Denoise_Changed"
+                                      ToolTip="Usuwa szum tła (wentylator, buczenie) z mikrofonu i wyrównuje głośność mowy. Surowe nagranie zostaje."/>
+                            <Slider x:Name="DenoiseSlider" Width="70" Minimum="10" Maximum="100" TickFrequency="10" IsSnapToTickEnabled="True" Value="70"
+                                    VerticalAlignment="Center" Margin="6,0,0,0" ValueChanged="DenoiseStrength_Changed" ToolTip="Siła odszumiania"/>
+                            <Button x:Name="ListenMicButton" Style="{StaticResource IconButton}" Width="30" Height="30" Margin="4,0,0,0" Content="&#xE768;"
+                                    Click="ListenMic_Click" ToolTip="Odsłuchaj mikrofon (8 s od bieżącego miejsca) – tak, jak będzie w wyniku"/>
                         </StackPanel>
+                    </StackPanel>
                     </StackPanel>
                     <StackPanel>
                         <TextBlock Text="FPS" Style="{StaticResource OptLabel}"/>
