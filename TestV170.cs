@@ -45,6 +45,28 @@ public partial class App
             static string Sha(string f) { using var st = File.OpenRead(f); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(st))[..16]; }
             string Ok(bool b) => b ? "OK" : "ŹLE";
 
+            if (All("postep"))
+            {
+                // błąd z 1.7.0: każda linia postępu (GIF, WebP, film, części) przechodzi przez to samo co w edytorze
+                var seen = new List<string>();
+                int errors = 0;
+                var check = new Progress<ConvertProgress>(p =>
+                {
+                    try { EditorWindow.ParseAttempt(p.Message); if (p.Message.StartsWith("[")) seen.Add(p.Message); }
+                    catch (Exception ex) { errors++; L("   BŁĄD postępu: " + ex.Message + " ← " + p.Message); }
+                });
+                foreach (var msg in new[] { "[Próba 1] GIF 1280 px, 15 FPS", "[Próba 12/12] CQ/CRF: 20", "[Próba", "[Próba x]", "Część 2/9: [Próba 1/12]" })
+                    L($"   ParseAttempt(„{msg}”) = {EditorWindow.ParseAttempt(msg)?.ToString() ?? "brak"}");
+                var outDir = Path.Combine(dir, "gif-25s"); Directory.CreateDirectory(outDir);
+                var outFile = Path.Combine(outDir, "gra.gif");
+                var req = new ConvertRequest(video, outFile, 0, Math.Min(24.5, info.Duration), TargetPlatform.Gif, VideoCodec.AV1, false, "auto", 0, 1.0, null);
+                var sw = Stopwatch.StartNew();
+                var r = await AnimationExporter.ExportAsync(req, AnimationExporter.Format.Gif, s.AnimationLimitBytes, info.Width, check, CancellationToken.None);
+                await Task.Delay(300); // Progress<T> dostarcza na wątku UI
+                L($"GIF 24,5 s (jak u Marcina): {r.Summary} w {sw.Elapsed.TotalSeconds:0} s; ffprobe: {await Probe(r.Path)}; błędy postępu: {errors} → {Ok(errors == 0)}");
+                foreach (var m in seen) L("   " + m);
+            }
+
             if (All("ostatnie"))
             {
                 // 7 wpisów → zostaje 5; sprzątanie plików tymczasowych ich nie rusza; odczyt „po restarcie” (od nowa z dysku)

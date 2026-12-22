@@ -17,14 +17,18 @@ public partial class App : Application
 
     /// <summary>Tryb testowy (--test-…, --zrzut, --edytor): bez powtórki w tle i bez zmian skrótów.</summary>
     public static bool TestMode { get; private set; }
+    /// <summary>Kopia testowa uruchomiona obok zainstalowanego programu (tylko Debug).</summary>
+    private static bool SideBySide { get; set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
 #if DEBUG
         TestMode = e.Args.Any(a => (a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-powtorka", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-wyjscie", StringComparison.OrdinalIgnoreCase))
             || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase));
+        // testy bez okien (--test-170) działają obok zainstalowanej Nagrywarki: własny mutex, bez autostartu i bez „pokaż okno”
+        SideBySide = e.Args.Any(a => a.Equals("--test-170", StringComparison.OrdinalIgnoreCase));
 #endif
-        _mutex = new Mutex(true, MutexName, out _ownsMutex);
+        _mutex = new Mutex(true, SideBySide ? MutexName + "_test" : MutexName, out _ownsMutex);
         if (!_ownsMutex)
         {
             // Program już działa (np. w zasobniku) – pokaż jego okno i zakończ tę kopię.
@@ -45,8 +49,11 @@ public partial class App : Application
 
         _main = new MainWindow();
         new WindowInteropHelper(_main).EnsureHandle(); // SourceInitialized -> skrót zarejestrowany także przy ukrytym oknie
-        ApplyInstallerChoices(_main);
-        Autostart.Apply(_main.Settings.StartWithWindows);
+        if (!SideBySide)
+        {
+            ApplyInstallerChoices(_main);
+            Autostart.Apply(_main.Settings.StartWithWindows);
+        }
 
         var settings = _main.Settings;
         _tray = new TrayIcon(onOpen: _main.ShowFromTray, onRecord: _main.StartRecordingFromAnywhere,
@@ -79,7 +86,7 @@ public partial class App : Application
         trimTimer.Tick += (_, _) => MemoryTrim.Later(0);
         trimTimer.Start();
 
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SideBySide ? ShowEventName + "_test" : ShowEventName);
         var waiter = new Thread(() =>
         {
             while (true)
@@ -163,6 +170,26 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    /// <summary>Pierwsza metoda Nagrywarki w stosie wywołań (zamiast pomocniczej metody .NET, która rzuciła wyjątek).</summary>
+    private static string OurMethod(Exception ex)
+    {
+        try
+        {
+            var st = new System.Diagnostics.StackTrace(ex, false);
+            foreach (var f in st.GetFrames())
+            {
+                var m = f.GetMethod();
+                var t = m?.DeclaringType;
+                if (t?.Namespace != "Nagrywarka") continue;
+                var cls = t.Name.StartsWith("<") || t.Name.Contains("DisplayClass") ? t.DeclaringType?.Name ?? t.Name : t.Name;
+                var name = m!.Name.StartsWith("<") ? m.Name[1..Math.Max(1, m.Name.IndexOf('>'))] : m.Name;
+                return $"{cls}.{name}";
+            }
+        }
+        catch { }
+        return ex.TargetSite?.Name ?? "?";
+    }
+
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Write("WYJĄTEK: " + e.Exception);
@@ -170,7 +197,7 @@ public partial class App : Application
         try
         {
             DarkDialog.ShowModal(DarkDialog.ActiveOwner(), e.Exception.Message + "\n\nSzczegóły:\n" + e.Exception.GetType().Name +
-                " w " + (e.Exception.TargetSite?.Name ?? "?"), "Nagrywarka – nieoczekiwany błąd", DialogKind.Error);
+                " w " + OurMethod(e.Exception), "Nagrywarka – nieoczekiwany błąd", DialogKind.Error);
         }
         catch
         {

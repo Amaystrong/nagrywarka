@@ -1025,14 +1025,19 @@ public partial class EditorWindow : Window
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>
         {
-            if (p.IsLogLine) AppendLog(p.Message);
-            if (p.Message.StartsWith("[Próba ") && int.TryParse(p.Message.AsSpan(7, p.Message.IndexOf('/') - 7), out var a)) attempt = a;
-            if (p.Percent is { } pct)
+            // postęp nigdy nie może przerwać konwersji (1.7.0: „[Próba 1] GIF…” bez „/” wywracało tę linię)
+            try
             {
-                Progress.Value = pct;
-                SetStatus(StatusKind.Busy, attempt > 1 ? $"Konwertowanie… {pct:0}%  (próba {attempt})" : $"Konwertowanie… {pct:0}%");
+                if (p.IsLogLine) AppendLog(p.Message);
+                if (ParseAttempt(p.Message) is { } a) attempt = a;
+                if (p.Percent is { } pct)
+                {
+                    Progress.Value = pct;
+                    SetStatus(StatusKind.Busy, attempt > 1 ? $"Konwertowanie… {pct:0}%  (próba {attempt})" : $"Konwertowanie… {pct:0}%");
+                }
+                else if (!p.IsLogLine) SetStatus(StatusKind.Busy, p.Message);
             }
-            else if (!p.IsLogLine) SetStatus(StatusKind.Busy, p.Message);
+            catch (Exception ex) { Log.Write("postęp konwersji: " + ex.Message); }
         });
 
         try
@@ -1087,6 +1092,15 @@ public partial class EditorWindow : Window
             CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = true;
             Progress.Visibility = Visibility.Collapsed;
         }
+    }
+
+    /// <summary>Numer próby z „[Próba 3/12] …” (film) albo „[Próba 3] …” (GIF / WebP); null gdy to inna linia.</summary>
+    internal static int? ParseAttempt(string message)
+    {
+        if (!message.StartsWith("[Próba ", StringComparison.Ordinal)) return null;
+        int i = 7, j = i;
+        while (j < message.Length && char.IsDigit(message[j])) j++;
+        return j > i && int.TryParse(message.AsSpan(i, j - i), out var a) ? a : null;
     }
 
     private void SetStatus(StatusKind kind, string text)
