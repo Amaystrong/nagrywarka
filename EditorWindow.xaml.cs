@@ -365,7 +365,7 @@ public partial class EditorWindow : Window
         _toolCrop = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolCrop.Click += (_, _) => SetCropMode(!Crop.Active);
         DrawToolbar.Children.Add(_toolCrop);
-        Crop.CropChanged += () => { MarkStale(); UpdateCropToggle(); };
+        Crop.CropChanged += () => { MarkStale(); UpdateCropToggle(); UpdateRangeText(); };
         UpdateCropToggle();
         DrawToolbar.Children.Add(Separator());
 
@@ -725,6 +725,8 @@ public partial class EditorWindow : Window
     internal double TestPlayerPosition => Player.Position.TotalSeconds;
     internal bool TestPlaying => _playing;
     internal void TestRefreshCards() => UpdateCustomCard();
+    internal string TestRangeText => RangeText.Text;
+    internal void TestSelectTarget(TargetPlatform t) { SelectTargetCard(t); UpdateCustomCard(); UpdateRangeText(); }
     internal bool TestAnimHighlighted(string f) =>
         ((f == "webp" ? AnimWebpButton : AnimGifButton).Background as SolidColorBrush)?.Color == ((SolidColorBrush)Application.Current.Resources["AccentBrush"]).Color;
     internal FrameworkElement TestCropToggle() => _toolCrop!;
@@ -1112,7 +1114,7 @@ public partial class EditorWindow : Window
             int srcW = req.Crop?.W ?? _videoW;
             var results = target == TargetPlatform.Gif
                 ? new List<ConvertResult> { await Task.Run(() => AnimationExporter.ExportAsync(req, animFormat, _settings.AnimationLimitBytes, srcW, progress, token)) }
-                : await Task.Run(() => VideoConverter.ConvertSplitAsync(req, progress, token, _settings.SplitLongVideos));
+                : await Task.Run(() => VideoConverter.ConvertSplitAsync(req, progress, token, EffectiveSplitMode()));
             var files = results.Select(r => r.Path).ToList();
             var summary = results.Count == 1 ? results[0].Summary : $"{results.Count} części · " + string.Join(" + ", results.Select(r => (r.Bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture) + " MB"));
             long bytes = results.Sum(r => r.Bytes);
@@ -1309,6 +1311,41 @@ public partial class EditorWindow : Window
         _loadingUi = was;
         UpdateRangeText();
     }
+    /// <summary>Wybór „Podziel na części” tylko dla tego nagrania (null = jak w ustawieniach / reguła automatyczna).</summary>
+    private bool? _splitOverride;
+
+    private VideoConverter.SplitMode EffectiveSplitMode() =>
+        _splitOverride is { } o ? (o ? VideoConverter.SplitMode.On : VideoConverter.SplitMode.Off)
+        : _settings.SplitLongVideos ? VideoConverter.SplitMode.Auto : VideoConverter.SplitMode.Off;
+
+    /// <summary>Co wyjdzie z konwersji – tym samym kodem, którego używa konwersja (szacunek: wynik może się nieco różnić).</summary>
+    private string PlanText(double len, SizeWindow? window)
+    {
+        int srcW = CurrentCrop()?.W ?? _videoW, srcH = CurrentCrop()?.H ?? _videoH;
+        if (srcW <= 0 || srcH <= 0) return "";
+        bool audio = _settings.IncludeAudio && (_info?.HasAudio ?? true);
+        var mode = EffectiveSplitMode();
+        int parts = VideoConverter.PartsFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio, mode);
+        var p = VideoConverter.PlanFor(srcW, srcH, len / parts, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio);
+        // przełącznik tylko, gdy jeden plik coś traci albo podział już działa
+        var single = VideoConverter.PlanFor(srcW, srcH, len, _settings.Speed, _settings.Fps, _settings.MaxHeight, _settings.Codec, window, audio);
+        bool loses = window != null && (single.Height < single.CapHeight || (_settings.Fps == "auto" && single.Fps < 30));
+        SplitPanel.Visibility = window != null && (loses || parts > 1 || _splitOverride != null) ? Visibility.Visible : Visibility.Collapsed;
+        bool wasLoading = _loadingUi; // PlanText bywa wołane w trakcie wypełniania pól – nie wolno wtedy zdjąć blokady
+        _loadingUi = true; SplitBox.IsChecked = parts > 1; _loadingUi = wasLoading;
+        string fpsTxt = p.Fps.ToString("0.#", CultureInfo.CurrentCulture);
+        var what = parts == 1 ? "1 plik" : $"{parts} części po ~{FmtPart(len / parts / _settings.Speed)}";
+        return $"szacunkowo: {what} · {p.Height}p · {fpsTxt} kl./s";
+    }
+
+    private void Split_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUi) return;
+        _splitOverride = SplitBox.IsChecked == true;
+        MarkStale();
+        UpdateRangeText();
+    }
+
     private void UpdateRangeText()
     {
         var len = Math.Max(0, Timeline.End - Timeline.Start);
@@ -1321,12 +1358,7 @@ public partial class EditorWindow : Window
         var info = Math.Abs(speed - 1) > 0.001 ? $"po przyspieszeniu {FFmpeg.Inv(speed)}×: {FmtShort(outLen)}" : "długość po przycięciu";
         var window = _settings.Window(_settings.Target);
         if (_settings.Target == TargetPlatform.Gif) info += "  ·  animacja bez dźwięku, rozmiar dobierany automatycznie";
-        else if (window != null && outLen > 0.05)
-        {
-            var kbps = VideoConverter.EstimateVideoKbps(window, outLen, _settings.IncludeAudio);
-            var quality = kbps >= 6000 ? "bardzo dobra" : kbps >= 2500 ? "dobra" : kbps >= 1000 ? "średnia" : "słaba – przytnij lub przyspiesz";
-            info += $"  ·  obraz ≈ {kbps} kb/s ({quality})";
-        }
+        else if (outLen > 0.05) info += "  ·  " + PlanText(len, window);
         RangeText.Text = info;
     }
 
@@ -1340,6 +1372,12 @@ public partial class EditorWindow : Window
     {
         var t = TimeSpan.FromSeconds(Math.Max(0, s));
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.f") : t.ToString(@"mm\:ss\.f");
+    }
+
+    private static string FmtPart(double s)
+    {
+        var t = TimeSpan.FromSeconds(Math.Round(Math.Max(0, s)));
+        return t.TotalMinutes >= 1 ? $"{(int)t.TotalMinutes}:{t.Seconds:00}" : $"{t.TotalSeconds:0} s";
     }
 
     private static string FmtShort(double s)

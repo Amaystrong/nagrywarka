@@ -17,6 +17,12 @@ public partial class App : Application
 
     /// <summary>Tryb testowy (--test-…, --zrzut, --edytor): bez powtórki w tle i bez zmian skrótów.</summary>
     public static bool TestMode { get; private set; }
+    /// <summary>
+    /// Testy (tylko Debug): WSZYSTKIE dane programu w osobnym folderze %TEMP%\Nagrywarka-testy – ustawienia, log, pliki
+    /// tymczasowe, ostatnie nagrania, powtórka. null = prawdziwe foldery użytkownika (zwykły program).
+    /// </summary>
+    internal static string? TestDataRoot { get; private set; }
+
     /// <summary>Kopia testowa uruchomiona obok zainstalowanego programu (tylko Debug).</summary>
     private static bool SideBySide { get; set; }
 
@@ -27,8 +33,31 @@ public partial class App : Application
             || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase));
         // testy bez okien (--test-170) działają obok zainstalowanej Nagrywarki: własny mutex, bez autostartu i bez „pokaż okno”
         SideBySide = e.Args.Any(a => a.Equals("--test-170", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-pamiec", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-wyglad", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-klik", StringComparison.OrdinalIgnoreCase));
+        if (e.Args.Any(a => a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase)))
+        {
+            var realSettings = AppSettings.FilePath;
+            var realTemp = TempFiles.Root;
+            var realLog = Log.FilePath;
+            TestDataRoot = Path.Combine(Path.GetTempPath(), "Nagrywarka-testy");
+            Directory.CreateDirectory(TestDataRoot);
+            // ustawienia testów = kopia ustawień użytkownika (ten sam wygląd i skróty), ale zapisy idą do kopii
+            if (File.Exists(realSettings)) File.Copy(realSettings, AppSettings.FilePath, true);
+            // bezpiecznik: test nigdy nie startuje na prawdziwych danych
+            if (string.Equals(AppSettings.FilePath, realSettings, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFullPath(TempFiles.Root), Path.GetFullPath(realTemp), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Log.FilePath, realLog, StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show("Test odmówił startu: dane testowe wskazują na prawdziwe foldery Nagrywarki.", "Nagrywarka – test");
+                Environment.Exit(3);
+            }
+            SideBySide = true; // osobne dane = może działać obok zainstalowanego programu
+        }
 #endif
+#if DEBUG
         _mutex = new Mutex(true, SideBySide ? MutexName + "_test" : MutexName, out _ownsMutex);
+#else
+        _mutex = new Mutex(true, MutexName, out _ownsMutex);
+#endif
         if (!_ownsMutex)
         {
             // Program już działa (np. w zasobniku) – pokaż jego okno i zakończ tę kopię.

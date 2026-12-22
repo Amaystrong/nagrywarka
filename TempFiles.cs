@@ -7,7 +7,7 @@
 /// </summary>
 public static class TempFiles
 {
-    public static string Root => Path.Combine(Path.GetTempPath(), "Nagrywarka");
+    public static string Root => App.TestDataRoot is { } t ? Path.Combine(t, "temp") : Path.Combine(Path.GetTempPath(), "Nagrywarka");
     public static string SessionsDir => Path.Combine(Root, "sesje");
     public static string ClipboardDir => Path.Combine(Root, "schowek");
 

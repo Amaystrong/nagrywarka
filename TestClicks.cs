@@ -110,6 +110,34 @@ public partial class App
             share.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, share));
             L($"menu „Udostępnij linkiem”: {(TestDryRun.Remove("udostepnij") ? "zadziałało OK" : "NIE zadziałało")}");
 
+            // „Podziel na części” w edytorze: na krótkim klipie ukryte; na 5 min widoczne, a kliknięcie zmienia szacunek
+            {
+                var longClip = Path.Combine(dir, "dlugi_5min.mp4");
+                if (!File.Exists(longClip))
+                    await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-v", "error", "-stream_loop", "10", "-i", video, "-t", "300", "-c", "copy", longClip });
+                var panel = (FrameworkElement)ed.FindName("SplitPanel");
+                settings.Target = TargetPlatform.Discord; ed.TestSelectTarget(TargetPlatform.Discord);
+                await Task.Delay(300);
+                L($"podział, klip 30 s: przełącznik ukryty {!panel.IsVisible} → {(!panel.IsVisible ? "OK" : "ŹLE")}; „{ed.TestRangeText}”");
+                var s3 = AppSettings.Load(); s3.Target = TargetPlatform.Discord; s3.Codec = VideoCodec.H264;
+                var sess3 = TempFiles.NewSession(); var c3 = Path.Combine(sess3, "nagranie.mp4"); File.Copy(longClip, c3, true);
+                var ed3 = new EditorWindow(c3, sess3, s3) { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000, Top = -30000 };
+                ed3.Show();
+                await Task.Delay(3000);
+                ed3.Width = ed3.MinWidth; ed3.Height = ed3.MinHeight; // najwęższe okno
+                await Task.Delay(800);
+                var panel3 = (FrameworkElement)ed3.FindName("SplitPanel");
+                var box3 = (CheckBox)ed3.FindName("SplitBox");
+                L($"podział, klip 5 min (najwęższe okno): przełącznik widoczny {panel3.IsVisible}, zaznaczony {box3.IsChecked}; „{ed3.TestRangeText}”");
+                L($"   pola opcji wypełnione: kodek „{((ComboBox)ed3.FindName("CodecBox")).Text}”, FPS „{((ComboBox)ed3.FindName("FpsBox")).Text}”, rozdzielczość „{((ComboBox)ed3.FindName("HeightBox")).Text}”");
+                L($"   klik: {RoutedClick(box3)} → zaznaczony {box3.IsChecked}; „{ed3.TestRangeText}”");
+                L($"   klik: {RoutedClick(box3)} → zaznaczony {box3.IsChecked}; „{ed3.TestRangeText}”");
+                ed3.TestSnapshot(Path.Combine(dir, "edytor-podzial-waski.png"));
+                typeof(EditorWindow).GetField("_saved", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(ed3, true);
+                ed3.Close();
+                settings.Target = TargetPlatform.Gif; ed.TestSelectTarget(TargetPlatform.Gif);
+            }
+
             // konwersja z wybranym WebP → plik .webp
             ed.TestSetTrim(0, 3);
             var path = await ed.TestConvertAsync();

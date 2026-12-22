@@ -1,4 +1,4 @@
-namespace Nagrywarka;
+﻿namespace Nagrywarka;
 
 /// <summary>
 /// Prosty dziennik diagnostyczny: %APPDATA%\Nagrywarka\log.txt (zdarzenia rysowania, wyjątki).
@@ -7,7 +7,7 @@ namespace Nagrywarka;
 public static class Log
 {
     private static readonly object Gate = new();
-    public static string FilePath { get; } = Path.Combine(
+    public static string FilePath => App.TestDataRoot is { } t ? Path.Combine(t, "log.txt") : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nagrywarka", "log.txt");
 
     public static void Write(string message)

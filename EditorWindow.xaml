@@ -215,6 +215,12 @@
                         <TextBlock Text="Prędkość" Style="{StaticResource OptLabel}"/>
                         <ComboBox x:Name="SpeedBox" Width="88" SelectionChanged="Option_Changed"/>
                     </StackPanel>
+                    <!-- tylko gdy jeden plik straciłby rozdzielczość / płynność albo podział już działa (krótkie klipy – nic) -->
+                    <StackPanel x:Name="SplitPanel" Visibility="Collapsed">
+                        <TextBlock Text="Części" Style="{StaticResource OptLabel}"/>
+                        <CheckBox x:Name="SplitBox" Height="32" Margin="2,3,4,3" Content="Podziel na części" Click="Split_Click"
+                                  ToolTip="Kilka plików w limicie w pełnej jakości zamiast jednego mocniej skompresowanego. Wybór dotyczy tylko tego nagrania; domyślne ustawienie jest w oknie głównym."/>
+                    </StackPanel>
                 </WrapPanel>
 
                 <!-- Konwersja -->

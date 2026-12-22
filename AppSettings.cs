@@ -95,7 +95,7 @@ public sealed class AppSettings
     public string AutoSaveFolder { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Nagrywarka");
 
-    internal static string FilePath => Path.Combine(
+    internal static string FilePath => App.TestDataRoot is { } t ? Path.Combine(t, "settings.json") : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nagrywarka", "settings.json");
 
     public static AppSettings Load()

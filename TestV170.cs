@@ -45,6 +45,36 @@ public partial class App
             static string Sha(string f) { using var st = File.OpenRead(f); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(st))[..16]; }
             string Ok(bool b) => b ? "OK" : "ŹLE";
 
+            if (All("plan"))
+            {
+                // szacunek w edytorze (PlanFor / PartsFor) kontra prawdziwy wynik konwersji – kilka długości i tryby podziału
+                var dw = s.Window(TargetPlatform.Discord)!;
+                foreach (var (sec, mode) in new[] { (30.0, VideoConverter.SplitMode.Auto), (150.0, VideoConverter.SplitMode.Auto), (150.0, VideoConverter.SplitMode.On),
+                                                      (300.0, VideoConverter.SplitMode.Auto), (300.0, VideoConverter.SplitMode.Off) })
+                {
+                    var src = Path.Combine(dir, $"plan_{sec:0}.mp4");
+                    if (!File.Exists(src)) await Gen(src, "-stream_loop", "20", "-i", video, "-t", FFmpeg.Inv(sec), "-c", "copy");
+                    var si = await MediaInfo.ProbeAsync(src);
+                    int nParts = VideoConverter.PartsFor(si.Width, si.Height, si.Duration, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio, mode);
+                    var plan = VideoConverter.PlanFor(si.Width, si.Height, si.Duration / nParts, 1.0, "auto", 0, VideoCodec.H264, dw, si.HasAudio);
+                    var outF = Path.Combine(TempFiles.NewSession(), "plan.mp4");
+                    var req = new ConvertRequest(src, outF, 0, si.Duration, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, 1.0, dw);
+                    var res = await VideoConverter.ConvertSplitAsync(req, new Progress<ConvertProgress>(), CancellationToken.None, mode);
+                    var hs = new List<string>();
+                    bool match = res.Count == nParts;
+                    foreach (var r in res)
+                    {
+                        var pr = await FFmpeg.RunAsync(FFmpeg.FfprobePath!, new[] { "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height,avg_frame_rate", "-of", "csv=p=0", r.Path });
+                        var parts2 = pr.StdOut.Trim().Split(',');
+                        int h = int.Parse(parts2[0]);
+                        var fr = parts2[1].Split('/'); double fpsOut = double.Parse(fr[0]) / double.Parse(fr[1]);
+                        hs.Add($"{h}p@{fpsOut:0.#}, {r.Bytes / 1e6:0.0} MB");
+                        match &= h == plan.Height && Math.Abs(fpsOut - plan.Fps) < 0.6 && r.Bytes <= dw.Safe;
+                    }
+                    L($"plan {sec:0} s, tryb {mode}: szacunek {nParts} × {plan.Height}p@{plan.Fps:0.#} | wynik {res.Count} × [{string.Join("; ", hs)}] → {Ok(match)}");
+                }
+            }
+
             if (All("catbox"))
             {
                 // lokalny serwer udający catbox.moe – nic nie trafia do internetu

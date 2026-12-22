@@ -13,7 +13,7 @@ public static class RecentFiles
 {
     public const int Keep = 5;
     // testy (tylko Debug) mają własny folder – nigdy nie wypychają prawdziwych „Ostatnich nagrań” użytkownika
-    public static string Root => Path.Combine(TempFiles.Root, App.TestMode ? "ostatnie-test" : "ostatnie");
+    public static string Root => Path.Combine(TempFiles.Root, "ostatnie"); // w testach TempFiles.Root to osobny folder testów
     private static string OldRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nagrywarka", "ostatnie");
 
     /// <summary>Przenosi wpisy z 1.7.0–1.7.1 (%LOCALAPPDATA%) do %TEMP%. Wołane przy starcie.</summary>

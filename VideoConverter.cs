@@ -79,9 +79,20 @@ public static class VideoConverter
     /// na równe części (każda w limicie) – nazwy *_cz1, *_cz2…; wszystkie trafiają razem do schowka.
     /// </summary>
     public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct, bool allowSplit = true)
+        => await ConvertSplitAsync(req, progress, ct, allowSplit ? SplitMode.Auto : SplitMode.Off);
+
+    public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct, SplitMode mode)
     {
         int parts = 1;
-        try { if (allowSplit) parts = await SuggestPartsAsync(req, ct); }
+        try
+        {
+            if (mode != SplitMode.Off && req.Window != null)
+            {
+                var info = await MediaInfo.ProbeAsync(req.Input, ct);
+                parts = PartsFor(req.Crop?.W ?? info.Width, req.Crop?.H ?? info.Height, req.TrimEnd - req.TrimStart, req.Speed, req.Fps,
+                    req.MaxHeight, req.Codec, req.Window, req.IncludeAudio && info.HasAudio, mode);
+            }
+        }
         catch (Exception ex) when (ex is not OperationCanceledException) { }
         if (parts <= 1) return new List<ConvertResult> { await ConvertAsync(req, progress, ct) };
 
@@ -317,6 +328,45 @@ public static class VideoConverter
     internal static double AutoFps(string fps, double seconds) => fps != "auto"
         ? double.Parse(fps, CultureInfo.InvariantCulture)
         : seconds <= 120 ? 30 : seconds <= 240 ? 15 : seconds <= 360 ? 10 : seconds <= 600 ? 7.5 : 5;
+
+    public enum SplitMode { Auto, On, Off }
+
+    /// <summary>
+    /// Rozdzielczość i FPS jednego pliku – dokładnie tak, jak liczy je konwersja (PrepareAsync): FPS „auto” wg długości,
+    /// rozdzielczość z wyboru (0 = oryginalna, -1 = auto wg długości, inaczej maks.), potem inteligentne zmniejszanie w limicie.
+    /// </summary>
+    public static (int Height, double Fps, int CapHeight) PlanFor(int srcW, int srcH, double seconds, double speed, string fps, int maxHeight,
+        VideoCodec codec, SizeWindow? window, bool audio)
+    {
+        double f = AutoFps(fps, seconds);
+        int cap = maxHeight switch
+        {
+            0 => srcH,
+            -1 => Math.Min(srcH, seconds <= 75 ? 1080 : seconds <= 120 ? 900 : seconds <= 360 ? 720 : seconds <= 600 ? 540 : 480),
+            var h => Math.Min(h, srcH),
+        };
+        if (window == null) return (cap, f, cap);
+        return (SmartHeight(srcW, srcH, cap, EstimateVideoKbps(window, seconds / speed, audio), f, codec), f, cap);
+    }
+
+    /// <summary>
+    /// Liczba części: Auto = reguła automatyczna (jak do 1.7.5), Off = 1 plik,
+    /// On = najmniej części, przy których każda ma pełną rozdzielczość (oryginalną albo wybraną) i 30 kl./s przy FPS „auto”;
+    /// gdyby trzeba było więcej niż 10 – 10 części, a jakość spada.
+    /// </summary>
+    public static int PartsFor(int srcW, int srcH, double totalSeconds, double speed, string fps, int maxHeight, VideoCodec codec,
+        SizeWindow? window, bool audio, SplitMode mode)
+    {
+        if (window == null || mode == SplitMode.Off) return 1;
+        int auto = SuggestParts(srcW, srcH, totalSeconds, speed, fps, window, audio, codec);
+        if (mode == SplitMode.Auto || auto > 1) return auto; // „Podziel” na klipie, który i tak jest dzielony = to samo co automat
+        for (int n = 1; n <= MaxParts; n++)
+        {
+            var p = PlanFor(srcW, srcH, totalSeconds / n, speed, fps, maxHeight, codec, window, audio);
+            if (p.Height >= p.CapHeight && (fps != "auto" || p.Fps >= 30)) return n;
+        }
+        return MaxParts;
+    }
 
     public const int MaxParts = 10; // Discord przyjmuje do 10 załączników w jednej wiadomości
 
