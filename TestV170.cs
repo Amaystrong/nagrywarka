@@ -45,6 +45,69 @@ public partial class App
             static string Sha(string f) { using var st = File.OpenRead(f); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(st))[..16]; }
             string Ok(bool b) => b ? "OK" : "ŹLE";
 
+            if (All("catbox"))
+            {
+                // lokalny serwer udający catbox.moe – nic nie trafia do internetu
+                int port = 18000 + Random.Shared.Next(1000);
+                var listener = new System.Net.HttpListener();
+                listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                listener.Start();
+                Environment.SetEnvironmentVariable("NAGRYWARKA_CATBOX_URL", $"http://127.0.0.1:{port}/user/api.php");
+                string mode = "ok"; string? lastBody = null; string? lastUa = null; long lastLen = 0;
+                _ = Task.Run(async () =>
+                {
+                    while (listener.IsListening)
+                    {
+                        System.Net.HttpListenerContext ctx;
+                        try { ctx = await listener.GetContextAsync(); } catch { break; }
+                        lastUa = ctx.Request.UserAgent;
+                        using var ms = new MemoryStream();
+                        if (mode == "wolno") { var buf = new byte[65536]; int rd; while ((rd = await ctx.Request.InputStream.ReadAsync(buf)) > 0) { ms.Write(buf, 0, rd); await Task.Delay(20); } }
+                        else await ctx.Request.InputStream.CopyToAsync(ms);
+                        lastLen = ms.Length;
+                        lastBody = System.Text.Encoding.Latin1.GetString(ms.ToArray(), 0, (int)Math.Min(ms.Length, 2000));
+                        var (code, text) = mode switch { "blad" => (500, "Internal Server Error"), "smieci" => (200, "<html>błąd</html>"), _ => (200, "https://files.catbox.moe/abc123.mp4") };
+                        ctx.Response.StatusCode = code;
+                        var outB = System.Text.Encoding.UTF8.GetBytes(text);
+                        await ctx.Response.OutputStream.WriteAsync(outB);
+                        ctx.Response.Close();
+                    }
+                });
+                var f = Path.Combine(dir, "Moje_prywatne_nagranie.mp4");
+                File.Copy(video, f, true);
+                var progressSeen = new List<double>();
+                var link = await CatboxUploader.UploadAsync(f, new Progress<double>(v => progressSeen.Add(v)), CancellationToken.None);
+                await Task.Delay(200);
+                bool fieldOk = lastBody!.Contains("name=reqtype") && lastBody.Contains("fileupload") && lastBody.Contains("name=fileToUpload");
+                bool nameHidden = !lastBody.Contains("Moje_prywatne") && System.Text.RegularExpressions.Regex.IsMatch(lastBody, "filename=\"?[0-9a-f]{10}\\.mp4");
+                L($"catbox (lokalny serwer): link „{link}”, pola {Ok(fieldOk)}, nazwa pliku losowa {Ok(nameHidden)}, wysłano {lastLen / 1e6:0.00} MB (plik {new FileInfo(f).Length / 1e6:0.00}), User-Agent „{lastUa}”, postęp do {(progressSeen.Count > 0 ? progressSeen.Max() : 0):0}% {Ok(progressSeen.Count > 0)}");
+                foreach (var m in new[] { "blad", "smieci" })
+                {
+                    mode = m;
+                    try { await CatboxUploader.UploadAsync(f, null, CancellationToken.None); L($"catbox tryb {m}: brak błędu → ŹLE"); }
+                    catch (Exception ex) { L($"catbox tryb {m}: komunikat „{ex.Message.Split('\n')[0]}” → OK"); }
+                }
+                mode = "wolno";
+                using (var cts = new CancellationTokenSource(400))
+                {
+                    try { await CatboxUploader.UploadAsync(f, null, cts.Token); L("catbox anulowanie: nie przerwano → ŹLE"); }
+                    catch (OperationCanceledException) { L("catbox anulowanie: przerwane → OK"); }
+                    catch (Exception ex) { L($"catbox anulowanie: {ex.GetType().Name} {ex.Message.Split('\n')[0]}"); }
+                }
+                var big = Path.Combine(dir, "duzy.mp4");
+                using (var fs = File.Create(big)) fs.SetLength(210L * 1024 * 1024);
+                L($"catbox plik 210 MB: „{CatboxUploader.CheckFile(big)?.Split('\n')[0] ?? "przepuszczony"}” → {Ok(CatboxUploader.CheckFile(big) != null)}");
+                File.Delete(big);
+                var bigGif = Path.Combine(dir, "duzy.gif");
+                using (var fs = File.Create(bigGif)) fs.SetLength(25L * 1024 * 1024);
+                L($"catbox GIF 25 MB: „{CatboxUploader.CheckFile(bigGif) ?? "przepuszczony"}” → {Ok(CatboxUploader.CheckFile(bigGif) != null)}");
+                File.Delete(bigGif);
+                Environment.SetEnvironmentVariable("NAGRYWARKA_CATBOX_URL", "http://example.com/api.php");
+                try { await CatboxUploader.UploadAsync(f, null, CancellationToken.None); L("catbox bez HTTPS: wysłano → ŹLE"); }
+                catch (Exception ex) { L($"catbox bez HTTPS: „{ex.Message}” → OK"); }
+                listener.Stop();
+            }
+
             if (All("postep"))
             {
                 // błąd z 1.7.0: każda linia postępu (GIF, WebP, film, części) przechodzi przez to samo co w edytorze

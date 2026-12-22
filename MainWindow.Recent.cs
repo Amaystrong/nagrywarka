@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -32,7 +32,8 @@ public partial class MainWindow
                 DockPanel.SetDock(b, Dock.Right);
                 return b;
             }
-            // od prawej: Zapisz jako, Pokaż w folderze, Kopiuj
+            // od prawej: Udostępnij linkiem, Zapisz jako, Pokaż w folderze, Kopiuj
+            row.Children.Add(Icon("\uE72D", "Udostępnij linkiem (catbox.moe – publiczny link do schowka)", () => _ = CatboxUploader.ShareAsync(e.Files, _settings, this)));
             row.Children.Add(Icon("\uE74E", "Zapisz jako…", () => RecentFiles.SaveAs(e, this, _settings.AutoSaveFolder)));
             row.Children.Add(Icon("\uE838", "Pokaż w folderze", () => RecentFiles.ShowInFolder(e)));
             row.Children.Add(Icon("\uE8C8", "Kopiuj do schowka (potem Ctrl+V w Discordzie / Messengerze)", () =>

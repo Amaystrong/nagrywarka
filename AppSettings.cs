@@ -143,6 +143,8 @@ public sealed class AppSettings
     public string AnimationFormat { get; set; } = "gif";
     /// <summary>Długi film dzielony na części w limicie (zamiast jednego mocno skompresowanego pliku).</summary>
     public bool SplitLongVideos { get; set; } = true;
+    /// <summary>Przeczytano ostrzeżenie przed pierwszym udostępnieniem linkiem (Catbox: publiczne, bez usuwania).</summary>
+    public bool CatboxAccepted { get; set; }
     public long AnimationLimitBytes => Window(TargetPlatform.Discord)!.Safe;
 
     public SizeWindow? Window(TargetPlatform t) => t switch

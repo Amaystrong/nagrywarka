@@ -224,6 +224,7 @@
                                 Click="MoreButton_Click" ToolTip="Więcej">
                             <Button.ContextMenu>
                                 <ContextMenu>
+                                    <MenuItem Header="Udostępnij linkiem (catbox.moe) – ostatnie skonwertowane nagranie" Click="ShareLink_Click"/>
                                     <MenuItem Header="Zapisz oryginał… (bez przycinania i konwersji)" Click="SaveOriginal_Click"/>
                                 </ContextMenu>
                             </Button.ContextMenu>

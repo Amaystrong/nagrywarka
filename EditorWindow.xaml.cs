@@ -979,6 +979,20 @@ public partial class EditorWindow : Window
 
     private void UpdateCopyLast() => CopyLastButton.IsEnabled = RecentFiles.Latest != null;
 
+    private async void ShareLink_Click(object sender, RoutedEventArgs e)
+    {
+        PausePlayback();
+        var files = _resultFiles.Count > 0 && !_resultStale && _resultFiles.All(File.Exists) ? _resultFiles
+                  : RecentFiles.Latest?.Files.ToList();
+        if (files == null || files.Count == 0)
+        {
+            await DarkDialog.ShowAsync(this, "Najpierw przekonwertuj nagranie – link dostaje gotowy plik.", "Udostępnij linkiem", DialogKind.Info);
+            return;
+        }
+        var links = await CatboxUploader.ShareAsync(files, _settings, this);
+        if (links != null) SetStatus(StatusKind.Success, links.Count == 1 ? $"Link w schowku: {links[0]}" : $"{links.Count} linki w schowku");
+    }
+
     private void CopyLast_Click(object sender, RoutedEventArgs e)
     {
         if (RecentFiles.Latest is not { } r) { UpdateCopyLast(); return; }
