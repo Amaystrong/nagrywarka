@@ -29,9 +29,32 @@ public sealed class TrayIcon : IDisposable
         UpdateTip();
     }
 
+    // 1.8.1: sam dźwięk
+    private readonly Forms.ToolStripMenuItem _soundItem, _soundReplayItem;
+    private string? _soundReplay;
+    private bool _soundRecording;
+
+    /// <summary>Trwa nagrywanie dźwięku → pozycja zmienia się na „Zatrzymaj”.</summary>
+    public void SetSoundRecording(bool on)
+    {
+        _soundRecording = on;
+        _soundItem.Text = on ? "Zatrzymaj nagrywanie dźwięku (zapisz MP3)" : "Nagraj dźwięk";
+        UpdateTip();
+    }
+
+    /// <summary>Powtórka dźwięku aktywna (np. „Ctrl+Win+A (1 min)”) albo null.</summary>
+    public void SetSoundReplay(string? label)
+    {
+        _soundReplay = label;
+        _soundReplayItem.Visible = label != null;
+        if (label != null) _soundReplayItem.Text = $"Zapisz powtórkę dźwięku – {label}";
+        UpdateTip();
+    }
+
     private void UpdateTip()
     {
-        var tip = $"Nagrywarka – {_hotkey}" + (_replay != null ? $"\nPowtórka aktywna: {_replay}" : "");
+        var tip = $"Nagrywarka – {_hotkey}" + (_replay != null ? $"\nPowtórka aktywna: {_replay}" : "")
+            + (_soundReplay != null ? $"\nPowtórka dźwięku: {_soundReplay}" : "") + (_soundRecording ? "\nNagrywam dźwięk…" : "");
         _icon.Text = tip.Length > 127 ? tip[..127] : tip;
     }
 
@@ -44,7 +67,7 @@ public sealed class TrayIcon : IDisposable
     }
 
     public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit, Action? onReplay = null,
-        Action? onRecentCopy = null, Action? onRecentShow = null, Action? onRecentSave = null)
+        Action? onRecentCopy = null, Action? onRecentShow = null, Action? onRecentSave = null, Action? onSound = null, Action? onSoundReplay = null)
     {
         System.Drawing.Icon icon;
         try
@@ -68,6 +91,9 @@ public sealed class TrayIcon : IDisposable
         _recordItem = (Forms.ToolStripMenuItem)menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
         _replayItem = (Forms.ToolStripMenuItem)menu.Items.Add("Zapisz powtórkę", null, (_, _) => onReplay?.Invoke());
         _replayItem.Visible = false;
+        _soundItem = (Forms.ToolStripMenuItem)menu.Items.Add("Nagraj dźwięk", null, (_, _) => onSound?.Invoke());
+        _soundReplayItem = (Forms.ToolStripMenuItem)menu.Items.Add("Zapisz powtórkę dźwięku", null, (_, _) => onSoundReplay?.Invoke());
+        _soundReplayItem.Visible = false;
         if (onRecentCopy != null)
         {
             _recentItem = new Forms.ToolStripMenuItem("Ostatnie nagranie");

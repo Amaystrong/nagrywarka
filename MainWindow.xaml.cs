@@ -25,7 +25,12 @@ public partial class MainWindow : Window
         WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current}"; // numer wersji w tytule
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         FillControls();
-        SourceInitialized += (_, _) => { RegisterHotkey(); if (!App.TestMode) { RegisterReplayHotkey(); _ = ApplyReplayAsync(); } else UpdateReplayTexts(); };
+        SourceInitialized += (_, _) =>
+        {
+            RegisterHotkey();
+            if (!App.TestMode) { RegisterReplayHotkey(); _ = ApplyReplayAsync(); RegisterSoundReplayHotkey(); ApplySoundReplay(); }
+            else { UpdateReplayTexts(); UpdateSoundReplayTexts(); }
+        };
         Loaded += (_, _) => UpdateStatus();
         InitRecent();
         InitOpenFile();
@@ -218,6 +223,7 @@ public partial class MainWindow : Window
         _capturingHotkey = false;
         HotkeyBox.Text = _settings.HotkeyLabel;
         ReplayHotkeyBox.Text = _settings.ReplayHotkeyLabel;
+        SoundReplayHotkeyBox.Text = _settings.SoundReplayHotkeyLabel;
     }
 
     private void HotkeyBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -243,15 +249,14 @@ public partial class MainWindow : Window
         }
         uint vk = (uint)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
         var name = AppSettings.HotkeyName(mods, vk);
-        bool replay = sender == ReplayHotkeyBox;
-        bool clash = replay ? (mods == _settings.HotkeyModifiers && vk == _settings.HotkeyKey)
-                            : (mods == _settings.ReplayHotkeyModifiers && vk == _settings.ReplayHotkeyKey);
-        bool ok = !clash && (replay ? TryChangeReplayHotkey(mods, vk) : TryChangeHotkey(mods, vk));
+        bool replay = sender == ReplayHotkeyBox, sound = sender == SoundReplayHotkeyBox;
+        var clash = IsAppHotkey(mods, vk, sender); // 1.8.1: trzy skróty – nagrywanie, powtórka, powtórka dźwięku
+        bool ok = clash == null && (sound ? TryChangeSoundReplayHotkey(mods, vk) : replay ? TryChangeReplayHotkey(mods, vk) : TryChangeHotkey(mods, vk));
         Keyboard_ClearFocus();
         if (!ok)
-            _ = DarkDialog.ShowAsync(this, clash
-                    ? $"Skrót {name} jest już użyty w Nagrywarce do {(replay ? "nagrywania" : "powtórki")}."
-                    : $"Skrót {name} jest zajęty przez inny program albo system.\nZostaje {(replay ? _settings.ReplayHotkeyLabel : _settings.HotkeyLabel)}.",
+            _ = DarkDialog.ShowAsync(this, clash != null
+                    ? $"Skrót {name} jest już użyty w Nagrywarce do {clash}."
+                    : $"Skrót {name} jest zajęty przez inny program albo system.\nZostaje {(sound ? _settings.SoundReplayHotkeyLabel : replay ? _settings.ReplayHotkeyLabel : _settings.HotkeyLabel)}.",
                 "Nagrywarka – skrót", DialogKind.Warning);
     }
 
@@ -279,6 +284,11 @@ public partial class MainWindow : Window
             handled = true;
             _ = SaveReplayAsync();
         }
+        else if (msg == Native.WM_HOTKEY && wParam.ToInt32() == SoundReplayHotkeyId)
+        {
+            handled = true;
+            _ = SaveSoundReplayAsync();
+        }
         return IntPtr.Zero;
     }
 
@@ -297,7 +307,7 @@ public partial class MainWindow : Window
     public AppSettings Settings => _settings;
 
     /// <summary>Trwa zaznaczanie / nagrywanie / zapis – nie przerywamy tego aktualizacją.</summary>
-    public bool IsBusy => _busy || _stopTcs != null;
+    public bool IsBusy => _busy || _stopTcs != null || _soundRecording;
 
     public void ShowFromTray()
     {
@@ -377,6 +387,7 @@ public partial class MainWindow : Window
     /// <summary>Przy wyjściu z programu w trakcie nagrywania: zatrzymaj nagranie bez zapisu i poczekaj (maks. 8 s) na sprzątnięcie.</summary>
     internal async Task StopRecordingForExitAsync()
     {
+        await StopSoundForExitAsync();
         if (!_busy) return;
         _stopTcs?.TrySetResult(false);
         _toolbar?.CancelCountdown();
@@ -413,6 +424,9 @@ public partial class MainWindow : Window
     {
         Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, HotkeyId);
         Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, ReplayHotkeyId);
+        Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, SoundReplayHotkeyId);
+        _soundReplay?.Dispose(); // bufor dźwięku znika z pamięci
+        _soundReplay = null;
         _replay?.Dispose(); // zatrzymuje FFmpeg i kasuje segmenty powtórki
         _replay = null;
         base.OnClosed(e);
@@ -625,6 +639,8 @@ public partial class MainWindow : Window
         FolderBox.Text = s.AutoSaveFolder;
         ReplayBox.IsChecked = s.ReplayEnabled;
         Fill(ReplayLengthBox, new[] { ("15 sekund", 15), ("30 sekund", 30), ("1 minuta", 60), ("2 minuty", 120) }, s.ReplaySeconds);
+        SoundReplayBox.IsChecked = s.SoundReplayEnabled;
+        Fill(SoundReplayLengthBox, new[] { ("30 sekund", 30), ("1 minuta", 60), ("2 minuty", 120), ("5 minut", 300) }, s.SoundReplaySeconds);
         _loadingUi = false;
     }
 

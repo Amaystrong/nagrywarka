@@ -41,6 +41,15 @@ public partial class MainWindow
                 RecentFiles.Copy(e);
                 Toast.Show(this, true, "Skopiowano do schowka", e.Name);
             }));
+            // 1.8.1: ikona rodzaju – dźwięk (MP3) albo film / animacja
+            var kind = new TextBlock
+            {
+                Text = e.IsAudio ? "\uE8D6" : "\uE714", Style = (Style)res["IconText"], FontSize = 15, Width = 26,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)res[e.IsAudio ? "AccentBrush" : "DimTextBrush"],
+                ToolTip = e.IsAudio ? "Dźwięk (MP3)" : "Film",
+            };
+            DockPanel.SetDock(kind, Dock.Left);
+            row.Children.Add(kind);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, ToolTip = e.Summary });
             text.Children.Add(new TextBlock

@@ -19,10 +19,10 @@ public sealed class ReplayBuffer : IDisposable
     public static string Dir => Path.Combine(TempFiles.Root, "powtorka");
 
     private readonly AppSettings _settings;
-    private readonly Stopwatch _clock = Stopwatch.StartNew(); // wspólny zegar obrazu i dźwięku
+    private static Stopwatch _clock => AudioHub.Clock; // wspólny zegar obrazu i dźwięku (1.8.1: jeden dla całego programu)
     private Process? _ffmpeg;
     private double _videoStart;          // czas zegara (s), gdy FFmpeg dostarczył pierwszą klatkę
-    private readonly List<AudioRing> _audio = new();
+    private readonly List<IRingHolder> _audio = new(); // 1.8.1: dźwięk komputera ze wspólnego bufora (AudioHub)
     private bool _stopping;
     private int _restarts;
     private string _encoder = "";
@@ -80,19 +80,32 @@ public sealed class ReplayBuffer : IDisposable
 
         // dźwięk do bufora w pamięci (system / mikrofon wg ustawień)
         double keep = _settings.ReplaySeconds + 6; // długość + zapas na opóźnienie zapisu
-        if (_settings.RecordSystemAudio) TryAddAudio(() => AudioRing.SystemAudioFor(_clock, keep, _settings.SystemAudioApp));
-        if (_settings.RecordMicrophone) TryAddAudio(() => AudioRing.Microphone(_clock, keep));
+        foreach (var a in AudioFor(_settings, keep)) _audio.Add(a);
 
         _restarts = 0;
         SetStatus($"aktywna ({_settings.ReplaySeconds} s, {_encoder})");
         Log.Write($"powtórka: start {_monitor.Width}x{_monitor.Height}, {_encoder}, pierścień {_wrap} × {SegmentSeconds} s, dźwięk {_audio.Count}");
     }
 
-    private void TryAddAudio(Func<AudioRing> create)
+    /// <summary>
+    /// Źródła dźwięku powtórki: dźwięk komputera ze wspólnego bufora (ten sam, z którego korzysta powtórka dźwięku –
+    /// jedno przechwytywanie zamiast dwóch), mikrofon – własny bufor.
+    /// </summary>
+    internal static List<IRingHolder> AudioFor(AppSettings s, double keep)
     {
-        AudioRing? a = null;
-        try { a = create(); a.Start(); _audio.Add(a); }
-        catch (Exception ex) { a?.Dispose(); Log.Write("powtórka: dźwięk pominięty – " + ex.Message); }
+        var list = new List<IRingHolder>();
+        if (s.RecordSystemAudio)
+        {
+            try { list.Add(AudioHub.AcquireSystem(s.SystemAudioApp, keep, "powtórka")); }
+            catch (Exception ex) { Log.Write("powtórka: dźwięk pominięty – " + ex.Message); }
+        }
+        if (s.RecordMicrophone)
+        {
+            AudioRing? a = null;
+            try { a = AudioHub.TestMicFactory?.Invoke(_clock, keep) ?? AudioRing.Microphone(_clock, keep); a.Start(); list.Add(new OwnedRing(a)); }
+            catch (Exception ex) { a?.Dispose(); Log.Write("powtórka: mikrofon pominięty – " + ex.Message); }
+        }
+        return list;
     }
 
     private IEnumerable<(string Name, List<string> Args)> Strategies((int Adapter, int Output) dxgi)
@@ -321,7 +334,8 @@ public sealed class ReplayBuffer : IDisposable
         for (int i = 0; i < _audio.Count; i++)
         {
             var w = Path.Combine(session, $"dzwiek{i}.wav");
-            if (_audio[i].Export(w, _videoStart + start, _videoStart + end)) { wavs.Add(w); kinds.Add(_audio[i].Kind); }
+            var ring = _audio[i].Ring;
+            if (ring.Export(w, _videoStart + start, _videoStart + end)) { wavs.Add(w); kinds.Add(_audio[i].Kind); }
         }
 
         var output = Path.Combine(session, "nagranie.mp4");
@@ -368,7 +382,7 @@ internal sealed class AudioRing : IDisposable
 
     private readonly IWaveIn _capture;
     private readonly Stopwatch _clock;
-    private readonly double _keep;
+    private double _keep;
     private readonly LinkedList<(double Start, byte[] Data)> _chunks = new();
     private readonly object _lock = new();
     private WasapiOut? _silence;
@@ -376,7 +390,7 @@ internal sealed class AudioRing : IDisposable
     public WaveFormat Format { get; }
     private readonly bool _toPcm16;
 
-    private AudioRing(IWaveIn capture, Stopwatch clock, double keepSeconds)
+    internal AudioRing(IWaveIn capture, Stopwatch clock, double keepSeconds)
     {
         _capture = capture;
         _clock = clock;
@@ -385,6 +399,7 @@ internal sealed class AudioRing : IDisposable
         _toPcm16 = src.Encoding == WaveFormatEncoding.IeeeFloat && src.BitsPerSample == 32
             || src is WaveFormatExtensible { SubFormat: var sf } && sf == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT && src.BitsPerSample == 32;
         Format = _toPcm16 ? new WaveFormat(src.SampleRate, 16, src.Channels) : src;
+        _capture.RecordingStopped += (_, e) => { if (!_disposed) Stopped?.Invoke(e.Exception); };
         _capture.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded <= 0) return;
@@ -452,6 +467,20 @@ internal sealed class AudioRing : IDisposable
         _capture.StartRecording();
     }
 
+    /// <summary>1.8.1: przechwytywanie samo się zatrzymało (np. odłączone urządzenie) – AudioHub tworzy nowe.</summary>
+    public event Action<Exception?>? Stopped;
+    private volatile bool _disposed;
+
+    /// <summary>1.8.1: ile trzymać (s) – wspólny bufor bierze najdłuższy czas spośród korzystających.</summary>
+    internal void SetKeep(double seconds) { lock (_lock) _keep = seconds; }
+    internal double Keep { get { lock (_lock) return _keep; } }
+
+    /// <summary>Początek najstarszego kawałka w buforze (czas zegara) albo null, gdy pusty.</summary>
+    public double? FirstStart { get { lock (_lock) return _chunks.First?.Value.Start; } }
+
+    /// <summary>Pomiar: bajty danych dźwięku w buforze.</summary>
+    internal long BufferedBytes { get { lock (_lock) { long n = 0; foreach (var c in _chunks) n += c.Data.Length; return n; } } }
+
     /// <summary>Zapisuje do WAV dźwięk z przedziału zegara [t0, t1]; brakujące fragmenty wypełnia ciszą.</summary>
     public bool Export(string path, double t0, double t1)
     {
@@ -482,8 +511,10 @@ internal sealed class AudioRing : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         try { _capture.StopRecording(); } catch { }
         try { _capture.Dispose(); } catch { }
         try { _silence?.Stop(); _silence?.Dispose(); } catch { }
+        lock (_lock) _chunks.Clear(); // bufor znika od razu (nie czeka na sprzątanie pamięci)
     }
 }

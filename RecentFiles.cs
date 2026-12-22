@@ -47,6 +47,8 @@ public static class RecentFiles
         public string Name => Files.Length == 1 ? Path.GetFileName(Files[0]) : $"{Path.GetFileNameWithoutExtension(Files[0]).Replace("_cz1", "")} ({Files.Length} części)";
         public long Bytes => Files.Sum(f => File.Exists(f) ? new FileInfo(f).Length : 0);
         public bool Exists => Files.Length > 0 && Files.All(File.Exists);
+        /// <summary>1.8.1: sam dźwięk (MP3).</summary>
+        public bool IsAudio => Files.Length > 0 && Files[0].EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed record Stored(DateTime Created, string[] Files, string Summary);
@@ -156,7 +158,7 @@ public static class RecentFiles
                 var dlg = new Microsoft.Win32.SaveFileDialog
                 {
                     FileName = Path.GetFileName(e.Files[0]),
-                    Filter = ext.ToLowerInvariant() switch { ".gif" => "Animacja GIF|*.gif", ".webp" => "Animacja WebP|*.webp", _ => "Wideo MP4|*.mp4" },
+                    Filter = ext.ToLowerInvariant() switch { ".gif" => "Animacja GIF|*.gif", ".webp" => "Animacja WebP|*.webp", ".mp3" => "Dźwięk MP3|*.mp3", _ => "Wideo MP4|*.mp4" },
                     InitialDirectory = startDir,
                 };
                 if (dlg.ShowDialog(owner) != true) return false;

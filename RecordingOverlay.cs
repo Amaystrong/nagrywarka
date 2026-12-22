@@ -147,7 +147,7 @@ public sealed class RecordingToolbar : Window
             Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
-    private static Button MakeButton(string glyph, string? text, Color color)
+    internal static Button MakeButton(string glyph, string? text, Color color)
     {
         var tpl = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border)) { Name = "Bd" };

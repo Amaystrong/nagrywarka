@@ -111,10 +111,12 @@ public partial class App : Application
                 Toast.Show(null, true, "Skopiowano do schowka", r.Name);
             },
             onRecentShow: () => { if (RecentFiles.Latest is { } r) RecentFiles.ShowInFolder(r); },
-            onRecentSave: () => { if (RecentFiles.Latest is { } r) RecentFiles.SaveAs(r, null, settings.AutoSaveFolder); });
+            onRecentSave: () => { if (RecentFiles.Latest is { } r) RecentFiles.SaveAs(r, null, settings.AutoSaveFolder); },
+            onSound: _main.ToggleSoundRecording, onSoundReplay: () => _ = _main.SaveSoundReplayAsync());
         _tray.SetRecentAvailable(RecentFiles.Latest != null);
         _tray.SetHotkey(settings.HotkeyLabel);
         _tray.SetReplay(_trayReplay);
+        _tray.SetSoundReplay(_traySoundReplay);
 
         // Aktualizacje: po 20 s od startu, potem co 12 h.
         var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
@@ -204,6 +206,10 @@ public partial class App : Application
 
     private string? _trayReplay;
     public void UpdateTrayReplay(string? label) { _trayReplay = label; _tray?.SetReplay(label); }
+
+    private string? _traySoundReplay;
+    public void UpdateTraySoundReplay(string? label) { _traySoundReplay = label; _tray?.SetSoundReplay(label); }
+    public void UpdateTraySound(bool recording) => _tray?.SetSoundRecording(recording);
 
     protected override void OnExit(ExitEventArgs e)
     {

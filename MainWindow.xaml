@@ -26,13 +26,28 @@
                     </Button>
                     <TextBlock x:Name="HotkeyText" Margin="0,8,0,0" Foreground="{StaticResource SubtextBrush}" HorizontalAlignment="Center" FontSize="12"
                                TextWrapping="Wrap" TextAlignment="Center"/>
-                    <Button x:Name="OpenFileButton" Margin="0,12,0,0" Padding="12,8" Click="OpenFile_Click"
-                            ToolTip="Przytnij i przekonwertuj film, który już masz na dysku (np. z telefonu). Oryginał zostaje nietknięty.">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8E5;" Style="{StaticResource IconText}" FontSize="14" Margin="0,0,10,0"/>
-                            <TextBlock Text="Konwertuj film z dysku…"/>
-                        </StackPanel>
-                    </Button>
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <!-- 1.8.1: sam dźwięk – bez zaznaczania obszaru i odliczania -->
+                        <Button x:Name="SoundButton" Padding="12,8" Click="SoundButton_Click"
+                                ToolTip="Nagrywa sam dźwięk (źródła jak niżej: dźwięk komputera / aplikacji i mikrofon, gdy włączony) do MP3 w schowku.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="SoundButtonIcon" Text="&#xE720;" Style="{StaticResource IconText}" FontSize="14" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="SoundButtonText" Text="Nagraj dźwięk"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OpenFileButton" Grid.Column="2" Padding="12,8" Click="OpenFile_Click"
+                                ToolTip="Przytnij i przekonwertuj film, który już masz na dysku (np. z telefonu). Oryginał zostaje nietknięty.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8E5;" Style="{StaticResource IconText}" FontSize="14" Margin="0,0,10,0"/>
+                                <TextBlock Text="Konwertuj film z dysku…"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                     <TextBlock Text="albo przeciągnij plik na to okno / wklej go tu Ctrl+V" Margin="0,6,0,0" FontSize="11" HorizontalAlignment="Center"
                                Foreground="{StaticResource DimTextBrush}"/>
 
@@ -77,6 +92,34 @@
                                          ToolTip="Kliknij i naciśnij nową kombinację (z Ctrl / Alt / Win albo F1–F24). Esc = anuluj."/>
                             </DockPanel>
                             <TextBlock x:Name="ReplayStatusText" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 1.8.1: powtórka dźwięku -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="POWTÓRKA DŹWIĘKU – ZAPISZ TO, CO WŁAŚNIE ZAGRAŁO" Style="{StaticResource SectionHeader}"/>
+                            <CheckBox x:Name="SoundReplayBox" Click="SoundReplay_Changed" Content="Trzymaj w pamięci ostatnie minuty dźwięku z komputera"
+                                      ToolTip="Tylko dźwięk komputera (albo wybranej niżej aplikacji), bez mikrofonu. Nic nie trafia na dysk, dopóki nie zapiszesz."/>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="Długość" Width="150" Style="{StaticResource Label}"/>
+                                <ComboBox x:Name="SoundReplayLengthBox" SelectionChanged="SoundReplay_Changed"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="Skrót zapisu" Width="150" Style="{StaticResource Label}"/>
+                                <Button DockPanel.Dock="Right" Content="Domyślny" Margin="8,0,0,0" Padding="12,5" Click="SoundReplayHotkeyDefault_Click"
+                                        ToolTip="Przywróć Ctrl+Win+A"/>
+                                <TextBox x:Name="SoundReplayHotkeyBox" IsReadOnly="True" Cursor="Hand" VerticalContentAlignment="Center" Height="32"
+                                         IsReadOnlyCaretVisible="False" GotKeyboardFocus="HotkeyBox_GotFocus" LostKeyboardFocus="HotkeyBox_LostFocus"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"
+                                         ToolTip="Kliknij i naciśnij nową kombinację (z Ctrl / Alt / Win albo F1–F24). Esc = anuluj."/>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,0">
+                                <Button x:Name="SoundReplaySaveButton" DockPanel.Dock="Right" Content="Zapisz teraz" Margin="8,0,0,0" Padding="12,5"
+                                        Click="SoundReplaySave_Click" ToolTip="Zapisz ostatnie minuty do MP3 w schowku (jak skrót)"/>
+                                <Ellipse x:Name="SoundReplayDot" Width="9" Height="9" Margin="2,0,8,0" VerticalAlignment="Center" Fill="#5C5F6B"/>
+                                <TextBlock x:Name="SoundReplayStatusText" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
 

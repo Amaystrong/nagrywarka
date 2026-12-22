@@ -82,6 +82,9 @@ public sealed class AudioRecorder : IDisposable
         return new AudioRecorder(new WasapiCapture(device), path, "mikrofon") { Kind = AudioTracks.Mic };
     }
 
+    /// <summary>Tylko testy: nagrywanie ze sztucznego źródła.</summary>
+    internal static AudioRecorder FromCapture(IWaveIn capture, string path, string name, string kind) => new(capture, path, name) { Kind = kind };
+
     public void Start()
     {
         _silence?.Play();

@@ -43,6 +43,14 @@ public sealed class AppSettings
     public uint ReplayHotkeyKey { get; set; } = 0x52;
     public string ReplayHotkeyLabel => HotkeyName(ReplayHotkeyModifiers, ReplayHotkeyKey);
 
+    // 1.8.1: powtórka dźwięku – ostatnie N sekund dźwięku komputera (bez mikrofonu), zapis skrótem (domyślnie Ctrl+Win+A)
+    public bool SoundReplayEnabled { get; set; } = false;
+    public int SoundReplaySeconds { get; set; } = 60;
+    public uint SoundReplayHotkeyModifiers { get; set; } = 2 | 8;
+    public uint SoundReplayHotkeyKey { get; set; } = 0x41;
+    public string SoundReplayHotkeyLabel => HotkeyName(SoundReplayHotkeyModifiers, SoundReplayHotkeyKey);
+    public static readonly int[] SoundReplayLengths = { 30, 60, 120, 300 };
+
     /// <summary>Np. „Ctrl+Shift+R”.</summary>
     public static string HotkeyName(uint mods, uint vk)
     {
@@ -118,6 +126,7 @@ public sealed class AppSettings
         if (Fps != "auto" && !(double.TryParse(Fps, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f) && f >= 1 && f <= 240)) Fps = "auto";
         if (RecordFps is not (30 or 60)) RecordFps = 30;
         if (ReplaySeconds is < 5 or > 300) ReplaySeconds = 30;
+        if (!SoundReplayLengths.Contains(SoundReplaySeconds)) SoundReplaySeconds = 60;
         return this;
     }
 

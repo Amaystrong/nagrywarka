@@ -24,10 +24,10 @@ public static class TempFiles
     /// Ścieżka na gotowy plik do schowka, z czytelną nazwą (widać ją po wklejeniu w Discordzie).
     /// Od 1.7.0 w folderze „ostatnie” (RecentFiles) – zostaje 5 ostatnich, także po ponownym uruchomieniu.
     /// </summary>
-    public static string NewClipboardFile(string suffix, string ext = ".mp4", string baseName = "Nagranie")
+    public static string NewClipboardFile(string suffix, string ext = ".mp4", string baseName = "Nagranie", DateTime? when = null)
     {
         var dir = RecentFiles.NewEntryDir();
-        return Path.Combine(dir, $"{baseName}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{suffix}{ext}");
+        return Path.Combine(dir, $"{baseName}_{when ?? DateTime.Now:yyyy-MM-dd_HH-mm-ss}{suffix}{ext}");
     }
 
     public static void DeleteSession(string? dir)

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -78,5 +78,6 @@ public partial class MainWindow
         _settings.Save();
         Log.Write("dźwięk komputera: " + (app.Length == 0 ? "cały komputer" : "tylko " + app));
         if (_settings.ReplayEnabled) _ = ApplyReplayAsync(); // powtórka nagrywa dźwięk wg tych samych ustawień
+        if (_settings.SoundReplayEnabled) ApplySoundReplay(); // 1.8.1: powtórka dźwięku też
     }
 }
