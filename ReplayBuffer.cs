@@ -374,6 +374,8 @@ public sealed class ReplayBuffer : IDisposable
 /// <summary>
 /// Dźwięk WASAPI w pierścieniowym buforze w pamięci: kawałki ze znacznikiem czasu wspólnego zegara.
 /// Loopback dostaje w tle odtwarzaną ciszę, żeby strumień był ciągły (jak w AudioRecorder).
+/// 1.8.1: dane w jednej stałej tablicy (długość + 4 s zapasu) zamiast tysięcy małych – stałe, przewidywalne zużycie pamięci
+/// (1 min ≈ 12 MB, 5 min ≈ 58 MB przy 48 kHz stereo); zapis do WAV strumieniowo, bez kopii całości w pamięci.
 /// </summary>
 internal sealed class AudioRing : IDisposable
 {
@@ -383,7 +385,16 @@ internal sealed class AudioRing : IDisposable
     private readonly IWaveIn _capture;
     private readonly Stopwatch _clock;
     private double _keep;
-    private readonly LinkedList<(double Start, byte[] Data)> _chunks = new();
+    /// <summary>
+    /// Odcinki ciągłego strumienia: od położenia Start (bajty od początku, rośnie bez końca) czas zegara T0; dalej czas = T0 + bajty / tempo.
+    /// Czas liczony z liczby próbek, nie z chwili nadejścia paczki – paczki przychodzą seriami (system oddaje kilka naraz),
+    /// więc znacznik „teraz” każdej z nich pływał o dziesiątki ms. T0 = najwcześniejsza możliwa chwila (dane nie przychodzą przed
+    /// zagraniem). Nowy odcinek tylko po prawdziwej przerwie (dane spóźnione o > 0,25 s).
+    /// </summary>
+    private readonly List<(long Start, double T0)> _segments = new();
+    private byte[] _buf = Array.Empty<byte>();
+    private long _writePos; // ile bajtów przyszło od startu; dane z [_writePos - _buf.Length, _writePos) są w _buf
+    private const double Headroom = 4; // s zapasu: zapis do pliku czyta bez blokady, a nowe dane nie nadpisują czytanego
     private readonly object _lock = new();
     private WasapiOut? _silence;
     /// <summary>Format w buforze: 32-bit float z WASAPI zamieniany na 16-bit PCM (połowa pamięci, jakość jak na płycie CD).</summary>
@@ -400,33 +411,49 @@ internal sealed class AudioRing : IDisposable
             || src is WaveFormatExtensible { SubFormat: var sf } && sf == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT && src.BitsPerSample == 32;
         Format = _toPcm16 ? new WaveFormat(src.SampleRate, 16, src.Channels) : src;
         _capture.RecordingStopped += (_, e) => { if (!_disposed) Stopped?.Invoke(e.Exception); };
+        Resize();
         _capture.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded <= 0) return;
             double now = _clock.Elapsed.TotalSeconds;
-            byte[] data;
-            if (_toPcm16)
-            {
-                int n = e.BytesRecorded / 4;
-                data = new byte[n * 2];
-                for (int i = 0; i < n; i++)
-                {
-                    float f = BitConverter.ToSingle(e.Buffer, i * 4);
-                    short v = (short)Math.Clamp((int)Math.Round(f * 32767f), short.MinValue, short.MaxValue);
-                    data[i * 2] = (byte)v;
-                    data[i * 2 + 1] = (byte)(v >> 8);
-                }
-            }
-            else
-            {
-                data = new byte[e.BytesRecorded];
-                Buffer.BlockCopy(e.Buffer, 0, data, 0, e.BytesRecorded);
-            }
-            double dur = data.Length / (double)Format.AverageBytesPerSecond;
+            int len = _toPcm16 ? e.BytesRecorded / 2 : e.BytesRecorded;
+            len -= len % Format.BlockAlign;
+            if (len <= 0) return;
+            double dur = len / (double)Format.AverageBytesPerSecond;
             lock (_lock)
             {
-                _chunks.AddLast((now - dur, data));
-                while (_chunks.First != null && _chunks.First.Value.Start < now - _keep) _chunks.RemoveFirst();
+                if (len > _buf.Length) return;
+                long pos = _writePos;
+                int at = (int)(pos % _buf.Length);
+                for (int done = 0; done < len;)
+                {
+                    int n = Math.Min(len - done, _buf.Length - at);
+                    if (_toPcm16)
+                    {
+                        // 32-bit float → 16-bit PCM prosto do bufora (bez tymczasowych tablic)
+                        for (int i = 0; i < n / 2; i++)
+                        {
+                            float f = BitConverter.ToSingle(e.Buffer, (done / 2 + i) * 4);
+                            short v = (short)Math.Clamp((int)Math.Round(f * 32767f), short.MinValue, short.MaxValue);
+                            _buf[at + i * 2] = (byte)v;
+                            _buf[at + i * 2 + 1] = (byte)(v >> 8);
+                        }
+                    }
+                    else Buffer.BlockCopy(e.Buffer, done, _buf, at, n);
+                    done += n;
+                    at = 0;
+                }
+                _writePos += len;
+                double bps = Format.AverageBytesPerSecond;
+                if (_segments.Count == 0) _segments.Add((pos, now - dur));
+                else
+                {
+                    var (st, t0) = _segments[^1];
+                    double cand = now - (_writePos - st) / bps;
+                    if (cand - t0 > 0.25) _segments.Add((pos, now - dur)); // przerwa w dostawie danych
+                    else if (cand < t0) _segments[^1] = (st, cand);
+                }
+                Prune();
             }
         };
     }
@@ -472,41 +499,134 @@ internal sealed class AudioRing : IDisposable
     private volatile bool _disposed;
 
     /// <summary>1.8.1: ile trzymać (s) – wspólny bufor bierze najdłuższy czas spośród korzystających.</summary>
-    internal void SetKeep(double seconds) { lock (_lock) _keep = seconds; }
+    internal void SetKeep(double seconds) { lock (_lock) { _keep = seconds; Resize(); } }
+
+    /// <summary>Tablica na długość + zapas; przy zmianie długości przepisuje to, co się mieści (najnowsze).</summary>
+    private void Resize()
+    {
+        int block = Format.BlockAlign;
+        long size = (long)Math.Ceiling((_keep + Headroom) * Format.AverageBytesPerSecond / block) * block;
+        size = Math.Clamp(size, block * 4800L, int.MaxValue / 2);
+        if (size == _buf.Length) return;
+        var old = _buf;
+        var nb = new byte[size];
+        if (old.Length > 0)
+        {
+            long from = Math.Max(_writePos - Math.Min(old.Length, size), 0);
+            for (long p = from; p < _writePos;)
+            {
+                int src = (int)(p % old.Length), dst = (int)(p % size);
+                int n = (int)Math.Min(_writePos - p, Math.Min(old.Length - src, size - dst));
+                Buffer.BlockCopy(old, src, nb, dst, n);
+                p += n;
+            }
+        }
+        _buf = nb;
+        Prune();
+    }
+
+    /// <summary>Najstarsze dostępne dane: ostatnie „keep” sekund (zapas w tablicy jest tylko dla bezpiecznego odczytu).</summary>
+    private long ValidFrom
+    {
+        get
+        {
+            long keepBytes = (long)(_keep * Format.AverageBytesPerSecond) / Format.BlockAlign * Format.BlockAlign;
+            long from = Math.Max(0, _writePos - Math.Min(keepBytes, _buf.Length));
+            return _segments.Count > 0 ? Math.Max(from, _segments[0].Start) : _writePos;
+        }
+    }
+
+    private void Prune()
+    {
+        long keepBytes = (long)(_keep * Format.AverageBytesPerSecond);
+        long from = _writePos - Math.Min(keepBytes, _buf.Length);
+        while (_segments.Count > 1 && _segments[1].Start <= from) _segments.RemoveAt(0);
+    }
+
+    private double TimeAt(long pos)
+    {
+        var seg = _segments[0];
+        foreach (var sg in _segments) { if (sg.Start <= pos) seg = sg; else break; }
+        return seg.T0 + (pos - seg.Start) / (double)Format.AverageBytesPerSecond;
+    }
     internal double Keep { get { lock (_lock) return _keep; } }
 
     /// <summary>Początek najstarszego kawałka w buforze (czas zegara) albo null, gdy pusty.</summary>
-    public double? FirstStart { get { lock (_lock) return _chunks.First?.Value.Start; } }
+    public double? FirstStart { get { lock (_lock) return _segments.Count > 0 && _writePos > ValidFrom ? TimeAt(ValidFrom) : null; } }
 
     /// <summary>Pomiar: bajty danych dźwięku w buforze.</summary>
-    internal long BufferedBytes { get { lock (_lock) { long n = 0; foreach (var c in _chunks) n += c.Data.Length; return n; } } }
+    internal long BufferedBytes { get { lock (_lock) return _writePos - ValidFrom; } }
 
-    /// <summary>Zapisuje do WAV dźwięk z przedziału zegara [t0, t1]; brakujące fragmenty wypełnia ciszą.</summary>
+    /// <summary>Pomiar: wielkość tablicy bufora (bajty).</summary>
+    internal long Capacity { get { lock (_lock) return _buf.Length; } }
+
+    /// <summary>
+    /// Zapisuje do WAV dźwięk z przedziału zegara [t0, t1]; brakujące fragmenty wypełnia ciszą.
+    /// 1.8.1: kawałki idą jeden za drugim (strumień jest ciągły) – drobne wahania znaczników czasu (do 30 ms) nie dają
+    /// mikroprzerw ani nakładek; większa różnica = prawdziwa przerwa (cisza) albo powrót do zegara.
+    /// </summary>
     public bool Export(string path, double t0, double t1)
     {
+        for (int attempt = 0; attempt < 3; attempt++)
+            if (ExportOnce(path, t0, t1, out bool empty) || empty) return !empty && File.Exists(path);
+        return false;
+    }
+
+    private bool ExportOnce(string path, double t0, double t1, out bool empty)
+    {
+        empty = false;
         var fmt = Format;
         int block = fmt.BlockAlign;
-        long total = (long)Math.Round((t1 - t0) * fmt.AverageBytesPerSecond / block) * block;
-        if (total <= 0) return false;
-        var buf = new byte[total];
+        double bps = fmt.AverageBytesPerSecond;
+        long total = (long)Math.Round((t1 - t0) * bps / block) * block;
+        if (total <= 0) { empty = true; return false; }
+        (long Start, double T0)[] segs;
+        long from, to;
+        byte[] buf;
+        lock (_lock) { segs = _segments.ToArray(); from = ValidFrom; to = _writePos; buf = _buf; }
+        if (segs.Length == 0 || to <= from) { empty = true; return false; }
+        long written = 0;
         bool any = false;
-        lock (_lock)
+        var zeros = new byte[Math.Min(total, 65536)];
+        using (var w = new WaveFileWriter(path, fmt))
         {
-            foreach (var (start, data) in _chunks)
+            void Silence(long n) { while (n > 0) { int k = (int)Math.Min(n, zeros.Length); w.Write(zeros, 0, k); n -= k; } }
+            for (int i = 0; i < segs.Length; i++)
             {
-                long offset = (long)Math.Round((start - t0) * fmt.AverageBytesPerSecond / block) * block;
-                long srcFrom = Math.Max(0, -offset);
-                long dstFrom = Math.Max(0, offset);
-                long n = Math.Min(data.Length - srcFrom, total - dstFrom);
-                if (n <= 0) continue;
-                Buffer.BlockCopy(data, (int)srcFrom, buf, (int)dstFrom, (int)n);
+                long a = Math.Max(segs[i].Start, from), b = i + 1 < segs.Length ? segs[i + 1].Start : to;
+                if (b <= a) continue;
+                double ta = segs[i].T0 + (a - segs[i].Start) / bps;
+                long dst = (long)Math.Round((ta - t0) * bps / block) * block;
+                if (dst >= total) break;
+                if (dst > written) { Silence(dst - written); written = dst; }
+                long skip = written - dst; // nakładka z poprzednim odcinkiem / dane sprzed t0
+                long p = a + skip, end = Math.Min(b, p + (total - written));
+                if (end <= p) continue;
+                for (; p < end;)
+                {
+                    int at = (int)(p % buf.Length);
+                    int k = (int)Math.Min(end - p, buf.Length - at);
+                    w.Write(buf, at, k);
+                    p += k;
+                    written += k;
+                }
                 any = true;
             }
+            if (any) Silence(total - written);
+            else empty = true;
         }
-        if (!any) return false;
-        using var w = new WaveFileWriter(path, fmt);
-        w.Write(buf, 0, buf.Length);
-        return true;
+        // czytane bez blokady: czy nowe dane nie nadpisały najstarszego czytanego fragmentu (zapas 4 s)
+        lock (_lock)
+        {
+            if (!ReferenceEquals(buf, _buf) || from < _writePos - _buf.Length)
+            {
+                Log.Write("bufor dźwięku: odczyt nadpisany (zbyt wolny zapis albo zmiana długości) – ponawiam");
+                any = false;
+                empty = false;
+            }
+        }
+        if (!any) { try { File.Delete(path); } catch { } }
+        return any;
     }
 
     public void Dispose()
@@ -515,6 +635,6 @@ internal sealed class AudioRing : IDisposable
         try { _capture.StopRecording(); } catch { }
         try { _capture.Dispose(); } catch { }
         try { _silence?.Stop(); _silence?.Dispose(); } catch { }
-        lock (_lock) _chunks.Clear(); // bufor znika od razu (nie czeka na sprzątanie pamięci)
+        lock (_lock) { _segments.Clear(); _buf = Array.Empty<byte>(); } // bufor znika od razu
     }
 }

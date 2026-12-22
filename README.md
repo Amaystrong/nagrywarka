@@ -52,6 +52,16 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
 7. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
    → Ctrl+V w Discordzie lub Messengerze.
    „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.
+8. **Nagraj dźwięk** (okno główne albo menu ikony) – sam dźwięk, bez zaznaczania obszaru i odliczania. Źródła jak przy
+   nagrywaniu: dźwięk komputera (cały albo wybranej aplikacji) i mikrofon, gdy włączony. Mały pasek u góry ekranu ma czas,
+   **Stop** i 🗑. Wynik: MP3 192 kb/s stereo w schowku (Ctrl+V w Discordzie / Messengerze) i w „Ostatnich nagraniach”.
+9. **Powtórka dźwięku** (domyślnie wyłączona): w pamięci ostatnie 30 s / 1 / 2 / 5 min dźwięku komputera (bez mikrofonu,
+   wg wyboru „cały komputer / aplikacja”). **Ctrl+Win+A** (zmienisz w oknie; zajęty → Ctrl+Win+Z), menu ikony albo „Zapisz teraz”
+   zapisuje je do MP3 w schowku. Świeżo włączona zapisuje tyle, ile już jest. Działa niezależnie od powtórki obrazu, a gdy
+   działają obie, korzystają z jednego przechwytywania dźwięku. Nic nie trafia na dysk przed zapisem; wyłączenie albo
+   zamknięcie programu czyści pamięć.
+   Długie nagrania dźwięku pod limit celu (Discord / Messenger / własny): najpierw niższy bitrate (do 96 kb/s), dopiero
+   dłuższe – na części (np. Discord: do ~14 min 192 kb/s, do ~28 min 96–160 kb/s, dłużej części).
 
 ## Limity rozmiaru (sprawdzone plikami testowymi, 12.2026)
 

@@ -89,12 +89,17 @@ public sealed class ProcessLoopbackCapture : IWaveIn
         while (missing > 0)
         {
             int frames = (int)Math.Min(missing, WaveFormat.SampleRate / 10);
-            var buf = new byte[frames * bytesPerFrame];
+            var buf = Zeros(frames * bytesPerFrame);
             _framesOut += frames;
             missing -= frames;
-            DataAvailable?.Invoke(this, new WaveInEventArgs(buf, buf.Length));
+            DataAvailable?.Invoke(this, new WaveInEventArgs(buf, frames * bytesPerFrame));
         }
     }
+
+    private byte[] _packet = Array.Empty<byte>();
+    private byte[] _zeros = Array.Empty<byte>();
+    /// <summary>Tablica zer o długości co najmniej n (nikt do niej nie pisze – ta sama dla kolejnych kawałków ciszy).</summary>
+    private byte[] Zeros(int n) => _zeros.Length >= n ? _zeros : _zeros = new byte[Math.Max(n, 48000 * 8 / 10)];
 
     private void WaitWithSilence(Func<bool> until, int checkMs)
     {
@@ -131,15 +136,23 @@ public sealed class ProcessLoopbackCapture : IWaveIn
                 while ((packet = capture.GetNextPacketSize()) > 0)
                 {
                     IntPtr data = capture.GetBuffer(out int frames, out AudioClientBufferFlags flags);
-                    var buf = new byte[frames * bpf];
-                    if ((flags & AudioClientBufferFlags.Silent) == 0) Marshal.Copy(data, buf, 0, buf.Length);
+                    // 1.8.1: jedna tablica na kolejne pakiety (odbiorcy kopiują dane od razu) – mniej śmieci w pamięci
+                    int bytes = frames * bpf;
+                    byte[] buf;
+                    if ((flags & AudioClientBufferFlags.Silent) == 0)
+                    {
+                        if (_packet.Length < bytes) _packet = new byte[bytes];
+                        buf = _packet;
+                        Marshal.Copy(data, buf, 0, bytes);
+                    }
+                    else buf = Zeros(bytes);
                     capture.ReleaseBuffer(frames);
                     // po przerwie (aplikacja milczała) – najpierw brakująca cisza; przy ciągłym graniu bez dopełniania
                     // (inaczej różnica zegarów karty i komputera dawałaby co jakiś czas krótkie trzaski)
                     if (sinceData.ElapsedMilliseconds > 100) PadSilence(frames * 1000 / WaveFormat.SampleRate + 20);
                     sinceData.Restart();
                     _framesOut += frames;
-                    DataAvailable?.Invoke(this, new WaveInEventArgs(buf, buf.Length));
+                    DataAvailable?.Invoke(this, new WaveInEventArgs(buf, bytes));
                 }
                 if (sinceData.ElapsedMilliseconds > 100) PadSilence(); // aplikacja milczy – Windows wtedy nic nie przysyła
                 if (deadCheck.ElapsedMilliseconds > 1000)
