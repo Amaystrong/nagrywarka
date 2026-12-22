@@ -16,7 +16,8 @@ public partial class App
     {
         int i = Array.FindIndex(e.Args, a => a.Equals("--test-dzwiek", StringComparison.OrdinalIgnoreCase));
         if (i < 0 || i + 1 >= e.Args.Length) return false;
-        if (e.Args.Skip(i + 2).Any(a => a == "aplikacja")) _ = AppAudioTestAsync(e.Args[i + 1]);
+        if (e.Args.Skip(i + 2).Any(a => a == "laczony")) _ = JointTestAsync(e.Args[i + 1], e.Args[i + 3]);
+        else if (e.Args.Skip(i + 2).Any(a => a == "aplikacja")) _ = AppAudioTestAsync(e.Args[i + 1]);
         else if (e.Args.Skip(i + 2).FirstOrDefault(a => a.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) is { } speech) _ = DenoiseTestAsync(e.Args[i + 1], speech);
         else _ = AudioTestAsync(e.Args[i + 1], e.Args.Skip(i + 2).Any(a => a == "dryf"));
         return true;
@@ -219,6 +220,114 @@ public partial class App
                 AppSettings.Load().Window(TargetPlatform.Discord), null, null, null), new Progress<ConvertProgress>(), CancellationToken.None);
             double dOut = await FFmpeg.GetDurationAsync(outF), dRaw = await FFmpeg.GetDurationAsync(outRaw);
             Check(Math.Abs(dOut - dRaw) < 0.1, $"konwersja z odszumionym mikrofonem: {dOut:0.00} s (surowy {dRaw:0.00} s)");
+        }
+        catch (Exception ex) { bad++; L("BŁĄD wyjątek: " + ex); }
+        L($"koniec: {ok} OK, {bad} błędów");
+        _tray?.Dispose();
+        Environment.Exit(bad == 0 ? 0 : 1);
+    }
+
+    /// <summary>
+    /// --test-dzwiek "folder" laczony "spokojny.mp4" – miejsca, gdzie 1.7.7 (próbka ruchu, pętla prób, podział) spotyka 1.8.0
+    /// (3 ścieżki, suwaki, odszumianie): szacunek = wynik, rozmiar w limicie, jedna ścieżka w każdej części, proporcje głośności,
+    /// długość dźwięku = obraz, GIF / WebP z nagrania z 3 ścieżkami.
+    /// </summary>
+    private async Task JointTestAsync(string dir, string video)
+    {
+        Directory.CreateDirectory(dir);
+        var L = TestLog(dir, "test-laczony.txt");
+        int ok = 0, bad = 0;
+        void Check(bool c, string what) { if (c) ok++; else bad++; L((c ? "OK   " : "BŁĄD ") + what); }
+        async Task<(int H, double Fps, double VDur, double ADur, int ATracks)> ProbeOut(string f)
+        {
+            var r = await FFmpeg.RunAsync(FFmpeg.FfprobePath!, new[] { "-v", "error", "-show_entries", "stream=codec_type,height,avg_frame_rate,duration", "-of", "csv=p=0", f });
+            int h = 0, at = 0; double fps = 0, vd = 0, ad = 0;
+            foreach (var line in r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var c = line.Trim().Split(',');
+                if (c[0] == "video") { h = int.Parse(c[1]); var fr = c[2].Split('/'); fps = double.Parse(fr[0]) / double.Parse(fr[1]); double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out vd); }
+                else if (c[0] == "audio") { at++; double.TryParse(c[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out ad); }
+            }
+            return (h, fps, vd, ad, at);
+        }
+        try
+        {
+            var s = AppSettings.Load();
+            var dw = s.Window(TargetPlatform.Discord)!;
+            // nagranie: spokojny obraz 240 s + dźwięk komputera 300 Hz + mikrofon 3000 Hz (umiarkowanie głośno – bez ogranicznika)
+            const double sec = 240;
+            var v = Path.Combine(dir, "obraz.mp4");
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-i", video, "-t", FFmpeg.Inv(sec), "-an", "-c", "copy", v);
+            var sys = Path.Combine(dir, "system.wav"); var mic = Path.Combine(dir, "mic.wav");
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"sine=f=300:sample_rate=48000:d={sec},volume=0.5", "-ac", "2", sys);
+            await Ff("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"sine=f=3000:sample_rate=48000:d={sec},volume=0.5", "-ac", "1", mic);
+            var rec = Path.Combine(dir, "nagranie.mp4");
+            var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", v, "-i", sys, "-i", mic, "-map", "0:v:0" };
+            AudioTracks.AddMux(args, new List<(int, string)> { (1, AudioTracks.System), (2, AudioTracks.Mic) });
+            args.AddRange(new[] { "-c:v", "copy", "-shortest", "-movflags", "+faststart", rec });
+            await Ff(args.ToArray());
+            var info = await MediaInfo.ProbeAsync(rec);
+            var lay = info.Tracks;
+            Check(lay.System == 1 && lay.Mic == 2, $"nagranie: ścieżki {string.Join(",", info.AudioTitles)}, {info.Width}×{info.Height}, {info.Duration:0.0} s");
+            double baseDiff = await ToneDb(rec, 300, 10, 20) - await ToneDb(rec, 3000, 10, 20);
+
+            // 1) próbka ruchu przy nagraniu z 3 ścieżkami + szacunek edytora = wynik (podział auto i wymuszony), suwaki 150 % / 50 %
+            var mix = new AudioMix(1.5, 0.5, lay.System, lay.Mic);
+            var probeReq = new ConvertRequest(rec, Path.Combine(dir, "x.mp4"), 0, info.Duration, TargetPlatform.Discord, VideoCodec.H264, true, "auto", 0, 1.0, dw, null, null, mix);
+            var factor = await MotionSampler.FactorAsync(probeReq, CancellationToken.None);
+            L($"     próbka ruchu: {MotionSampler.Describe(factor)} (współczynnik {factor?.ToString("0.00") ?? "brak"})");
+            Check(factor is > 0 and <= 1, "próbka ruchu działa na nagraniu z 3 ścieżkami");
+            foreach (var mode in new[] { VideoConverter.SplitMode.Auto, VideoConverter.SplitMode.On })
+            {
+                int n = VideoConverter.PartsFor(info.Width, info.Height, info.Duration, 1.0, "auto", 0, VideoCodec.H264, dw, true, mode, factor ?? 1);
+                var plan = VideoConverter.PlanFor(info.Width, info.Height, info.Duration / n, 1.0, "auto", 0, VideoCodec.H264, dw, true, factor ?? 1);
+                var outF = Path.Combine(TempFiles.NewSession(), $"laczony_{mode}.mp4");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var res = await VideoConverter.ConvertSplitAsync(probeReq with { Output = outF, ContentFactor = factor }, new Progress<ConvertProgress>(), CancellationToken.None, mode);
+                var desc = new List<string>();
+                bool match = res.Count == n, inLimit = true, oneTrack = true, sync = true;
+                double ratioErr = 0;
+                foreach (var r in res)
+                {
+                    var o = await ProbeOut(r.Path);
+                    desc.Add($"{o.H}p@{o.Fps:0.#} {r.Bytes / 1e6:0.0} MB obraz {o.VDur:0.00} s / dźwięk {o.ADur:0.00} s");
+                    match &= o.H == plan.Height && Math.Abs(o.Fps - plan.Fps) < 0.6;
+                    inLimit &= r.Bytes <= dw.Safe;
+                    oneTrack &= o.ATracks == 1;
+                    sync &= Math.Abs(o.VDur - o.ADur) < 0.15;
+                    double diff = await ToneDb(r.Path, 300, 2, 10) - await ToneDb(r.Path, 3000, 2, 10);
+                    ratioErr = Math.Max(ratioErr, Math.Abs(diff - baseDiff - 20 * Math.Log10(1.5 / 0.5)));
+                }
+                L($"     {mode}: szacunek {n} × {plan.Height}p@{plan.Fps:0.#} | wynik {res.Count} × [{string.Join("; ", desc)}] w {sw.Elapsed.TotalSeconds:0} s");
+                Check(match, $"{mode}: szacunek edytora = wynik");
+                Check(inLimit, $"{mode}: każda część w limicie Discorda");
+                Check(oneTrack, $"{mode}: w każdej części jedna (zmiksowana) ścieżka");
+                Check(sync, $"{mode}: dźwięk tak długi jak obraz w każdej części");
+                Check(ratioErr < 1.5, $"{mode}: suwaki 150 % / 50 % w każdej części (odchyłka {ratioErr:0.0} dB od +9,5 dB)");
+            }
+
+            // 2) odszumiony mikrofon + próbka ruchu liczona w konwersji (ContentFactor = null) + podział
+            var den = await MicDenoiser.DenoiseAsync(rec, lay.Mic!.Value, 0.7, MicDenoiser.Method.Basic);
+            var dReq = probeReq with { Output = Path.Combine(TempFiles.NewSession(), "odszumiony.mp4"), Mix = mix with { MicFile = den } };
+            var dres = await VideoConverter.ConvertSplitAsync(dReq, new Progress<ConvertProgress>(), CancellationToken.None, VideoConverter.SplitMode.On);
+            bool dOk = dres.Count >= 1;
+            foreach (var r in dres) { var o = await ProbeOut(r.Path); dOk &= o.ATracks == 1 && Math.Abs(o.VDur - o.ADur) < 0.15 && r.Bytes <= dw.Safe; }
+            Check(dOk, $"odszumiony mikrofon + podział na {dres.Count} cz.: jedna ścieżka, dźwięk = obraz, w limicie");
+
+            // 3) wycięty fragment (2 min) – mikrofon odszumiony z całego nagrania, a i tak w miejscu
+            var cut = probeReq with { TrimStart = 60, TrimEnd = 180, Output = Path.Combine(TempFiles.NewSession(), "fragment.mp4"), Mix = mix with { MicFile = den } };
+            var cr = await VideoConverter.ConvertAsync(cut, new Progress<ConvertProgress>(), CancellationToken.None);
+            var co = await ProbeOut(cr.Path);
+            Check(Math.Abs(co.VDur - 120) < 0.2 && Math.Abs(co.ADur - co.VDur) < 0.15, $"fragment 60–180 s z odszumionym mikrofonem: obraz {co.VDur:0.00} s, dźwięk {co.ADur:0.00} s");
+
+            // 4) GIF i WebP z nagrania z 3 ścieżkami
+            foreach (var fmt in new[] { AnimationExporter.Format.Gif, AnimationExporter.Format.WebP })
+            {
+                var ext = fmt == AnimationExporter.Format.WebP ? ".webp" : ".gif";
+                var gReq = new ConvertRequest(rec, Path.Combine(TempFiles.NewSession(), "anim" + ext), 30, 36, TargetPlatform.Gif, VideoCodec.H264, false, "auto", 0, 1.0, null, null, null, mix);
+                var gr = await AnimationExporter.ExportAsync(gReq, fmt, s.AnimationLimitBytes, info.Width, new Progress<ConvertProgress>(), CancellationToken.None);
+                Check(File.Exists(gr.Path) && gr.Bytes > 0 && gr.Bytes <= s.AnimationLimitBytes, $"{fmt} z nagrania z 3 ścieżkami: {gr.Bytes / 1e6:0.00} MB");
+            }
         }
         catch (Exception ex) { bad++; L("BŁĄD wyjątek: " + ex); }
         L($"koniec: {ok} OK, {bad} błędów");
