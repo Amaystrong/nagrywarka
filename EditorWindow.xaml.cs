@@ -27,6 +27,7 @@ public partial class EditorWindow : Window
     private bool _mediaReady;
     private CancellationTokenSource? _cts;
     private string? _result;          // gotowy plik (w schowku)
+    private List<string> _resultFiles = new(); // wszystkie części (gdy film podzielono)
     private bool _resultStale = true; // zmieniono przycięcie/cel po konwersji
     private bool _saved;
     private bool _loadingUi;
@@ -1038,24 +1039,30 @@ public partial class EditorWindow : Window
         {
             var token = _cts.Token;
             int srcW = req.Crop?.W ?? _videoW;
-            var result = target == TargetPlatform.Gif
-                ? await Task.Run(() => AnimationExporter.ExportAsync(req, animFormat, _settings.AnimationLimitBytes, srcW, progress, token))
-                : await Task.Run(() => VideoConverter.ConvertAsync(req, progress, token));
-            _result = result.Path;
+            var results = target == TargetPlatform.Gif
+                ? new List<ConvertResult> { await Task.Run(() => AnimationExporter.ExportAsync(req, animFormat, _settings.AnimationLimitBytes, srcW, progress, token)) }
+                : await Task.Run(() => VideoConverter.ConvertSplitAsync(req, progress, token));
+            var files = results.Select(r => r.Path).ToList();
+            var summary = results.Count == 1 ? results[0].Summary : $"{results.Count} części · " + string.Join(" + ", results.Select(r => (r.Bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture) + " MB"));
+            long bytes = results.Sum(r => r.Bytes);
+            _result = files[0];
+            _resultFiles = files;
             _resultStale = false;
-            ClipboardHelper.CopyFile(result.Path);
-            AppendLog("GOTOWE: " + result.Summary);
-            RecentFiles.Register(new[] { result.Path }, result.Summary);
-            SetStatus(StatusKind.Success, $"Skopiowano do schowka – wklej Ctrl+V w Discordzie / Messengerze  ·  {result.Summary}");
+            ClipboardHelper.CopyFiles(files);
+            AppendLog("GOTOWE: " + summary);
+            RecentFiles.Register(files, summary);
+            SetStatus(StatusKind.Success, files.Count == 1
+                ? $"Skopiowano do schowka – wklej Ctrl+V w Discordzie / Messengerze  ·  {summary}"
+                : $"Film podzielony na {files.Count} części – wszystkie są w schowku, wklej je naraz Ctrl+V  ·  {summary}");
             SaveButton.IsEnabled = true;
             ShowFolderButton.IsEnabled = true;
             SystemSounds.Asterisk.Play();
             var where = target switch { TargetPlatform.Discord => " w Discordzie", TargetPlatform.Messenger => " w Messengerze", _ => "" };
-            Toast.Show(this, true, "Gotowe – skopiowano do schowka",
-                $"{(result.Bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture)} MB · wklej Ctrl+V{where}", result.Path);
-            TempFiles.Cleanup(keepFile: result.Path);
+            Toast.Show(this, true, files.Count == 1 ? "Gotowe – skopiowano do schowka" : $"Gotowe – {files.Count} części w schowku",
+                $"{(bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture)} MB · wklej Ctrl+V{where}", files[0]);
+            TempFiles.Cleanup(keepFile: files[0]);
 
-            if (_settings.AutoSaveCopy) AutoSave(result.Path);
+            if (_settings.AutoSaveCopy) foreach (var f in files) AutoSave(f);
         }
         catch (OperationCanceledException)
         {
@@ -1135,6 +1142,12 @@ public partial class EditorWindow : Window
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         if (_result == null || !File.Exists(_result)) return;
+        if (_resultFiles.Count > 1)
+        {
+            var entry = new RecentFiles.Entry(Path.GetDirectoryName(_result)!, DateTime.Now, _resultFiles.ToArray(), "");
+            if (RecentFiles.SaveAs(entry, this, _settings.AutoSaveFolder)) { _saved = true; SetStatus(StatusKind.Success, "Zapisano wszystkie części."); }
+            return;
+        }
         if (SaveCopy(_result, Path.GetFileName(_result))) SetStatus(StatusKind.Success, "Zapisano.");
     }
 

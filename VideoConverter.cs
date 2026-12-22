@@ -74,6 +74,45 @@ public static class VideoConverter
         public required bool Audio;
     }
 
+    /// <summary>
+    /// Konwersja z automatycznym podziałem: gdy jeden plik musiałby być mocno skompresowany, film dzielony jest
+    /// na równe części (każda w limicie) – nazwy *_cz1, *_cz2…; wszystkie trafiają razem do schowka.
+    /// </summary>
+    public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
+    {
+        int parts = 1;
+        try { parts = await SuggestPartsAsync(req, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        if (parts <= 1) return new List<ConvertResult> { await ConvertAsync(req, progress, ct) };
+
+        progress.Report(new ConvertProgress($"Film jest za długi na jeden plik w dobrej jakości – dzielę go na {parts} części (każda w limicie).", null, true));
+        var results = new List<ConvertResult>();
+        double len = (req.TrimEnd - req.TrimStart) / parts;
+        var dir = Path.GetDirectoryName(req.Output)!;
+        var name = Path.GetFileNameWithoutExtension(req.Output);
+        var ext = Path.GetExtension(req.Output);
+        for (int i = 0; i < parts; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var partReq = req with
+            {
+                TrimStart = req.TrimStart + i * len,
+                TrimEnd = i == parts - 1 ? req.TrimEnd : req.TrimStart + (i + 1) * len,
+                Output = Path.Combine(dir, $"{name}_cz{i + 1}{ext}"),
+            };
+            int n = i;
+            var partProgress = new Progress<ConvertProgress>(p =>
+                progress.Report(p with
+                {
+                    Message = p.IsLogLine ? p.Message : $"Część {n + 1}/{parts}: {p.Message}",
+                    Percent = p.Percent is { } pc ? (n * 100 + pc) / parts : null,
+                }));
+            progress.Report(new ConvertProgress($"--- Część {i + 1}/{parts}: {FFmpeg.Inv(partReq.TrimStart, "0.0")}–{FFmpeg.Inv(partReq.TrimEnd, "0.0")} s", null, true));
+            results.Add(await ConvertAsync(partReq, partProgress, ct));
+        }
+        return results;
+    }
+
     public static async Task<ConvertResult> ConvertAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
     {
         var plan = await PrepareAsync(req, progress, ct);
@@ -272,6 +311,44 @@ public static class VideoConverter
         foreach (var h in StandardHeights)
             if (h < capH && Bpp(h) >= need) return h;
         return Math.Min(capH, 360);
+    }
+
+    /// <summary>„auto” FPS jak w .bat – zależnie od długości (s) fragmentu.</summary>
+    internal static double AutoFps(string fps, double seconds) => fps != "auto"
+        ? double.Parse(fps, CultureInfo.InvariantCulture)
+        : seconds <= 120 ? 30 : seconds <= 240 ? 15 : seconds <= 360 ? 10 : seconds <= 600 ? 7.5 : 5;
+
+    public const int MaxParts = 10; // Discord przyjmuje do 10 załączników w jednej wiadomości
+
+    /// <summary>
+    /// Na ile części podzielić film, żeby nie trzeba było mocno go kompresować. 1 = bez dzielenia.
+    /// Dzielimy, gdy cały film zmieściłby się dopiero poniżej 540p; części dobieramy tak, żeby każda miała co najmniej 720p
+    /// (albo rozdzielczość źródła, jeśli mniejsza).
+    /// </summary>
+    public static async Task<int> SuggestPartsAsync(ConvertRequest req, CancellationToken ct = default)
+    {
+        if (req.Window == null) return 1;
+        var info = await MediaInfo.ProbeAsync(req.Input, ct);
+        bool audio = req.IncludeAudio && info.HasAudio;
+        int srcW = req.Crop?.W ?? info.Width, srcH = req.Crop?.H ?? info.Height;
+        double total = Math.Max(0.1, req.TrimEnd - req.TrimStart);
+        return SuggestParts(srcW, srcH, total, req.Speed, req.Fps, req.Window, audio, req.Codec);
+    }
+
+    internal static int SuggestParts(int srcW, int srcH, double totalSeconds, double speed, string fps, SizeWindow window, bool audio, VideoCodec codec)
+    {
+        int HeightFor(int parts)
+        {
+            double partSec = totalSeconds / parts;
+            double kbps = EstimateVideoKbps(window, partSec / speed, audio);
+            return SmartHeight(srcW, srcH, srcH, kbps, AutoFps(fps, partSec), codec);
+        }
+        int wholeH = HeightFor(1);
+        if (wholeH >= Math.Min(540, srcH)) return 1;
+        int want = Math.Min(720, srcH);
+        for (int n = 2; n <= MaxParts; n++)
+            if (HeightFor(n) >= want) return n;
+        return MaxParts;
     }
 
     /// <summary>Ile kb/s na obraz wypada przy danym limicie i długości filmu (do podglądu w edytorze).</summary>
