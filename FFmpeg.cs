@@ -149,5 +149,9 @@ public static class FFmpeg
         return ok;
     }
 
+#if DEBUG
+    internal static void TestClearEncoderCache() { lock (EncoderCache) EncoderCache.Clear(); }
+#endif
+
     public static string Inv(double v, string format = "0.###") => v.ToString(format, CultureInfo.InvariantCulture);
 }

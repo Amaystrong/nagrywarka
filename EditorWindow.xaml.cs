@@ -726,6 +726,11 @@ public partial class EditorWindow : Window
     internal bool TestPlaying => _playing;
     internal void TestRefreshCards() => UpdateCustomCard();
     internal string TestRangeText => RangeText.Text;
+    internal async Task<double> TestWaitMediaReadyAsync(System.Diagnostics.Stopwatch sw, int timeoutMs)
+    {
+        while (!_mediaReady && sw.ElapsedMilliseconds < timeoutMs) await Task.Delay(5);
+        return sw.Elapsed.TotalMilliseconds;
+    }
     internal void TestSelectTarget(TargetPlatform t) { SelectTargetCard(t); UpdateCustomCard(); UpdateRangeText(); }
     internal bool TestAnimHighlighted(string f) =>
         ((f == "webp" ? AnimWebpButton : AnimGifButton).Background as SolidColorBrush)?.Color == ((SolidColorBrush)Application.Current.Resources["AccentBrush"]).Color;
