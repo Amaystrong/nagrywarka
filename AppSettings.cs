@@ -141,6 +141,8 @@ public sealed class AppSettings
     /// (mniejszy, do potwierdzenia prawdziwym wysłaniem). Limit: jak Discord, więc plik przechodzi w obu.
     /// </summary>
     public string AnimationFormat { get; set; } = "gif";
+    /// <summary>Długi film dzielony na części w limicie (zamiast jednego mocno skompresowanego pliku).</summary>
+    public bool SplitLongVideos { get; set; } = true;
     public long AnimationLimitBytes => Window(TargetPlatform.Discord)!.Safe;
 
     public SizeWindow? Window(TargetPlatform t) => t switch

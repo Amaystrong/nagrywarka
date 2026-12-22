@@ -617,6 +617,7 @@ public partial class MainWindow : Window
         CustomLimitBox.Text = s.CustomLimitMb.ToString("0.##", CultureInfo.CurrentCulture);
         UpdatesBox.IsChecked = s.CheckUpdates;
         ConvertNowBox.IsChecked = s.ConvertImmediately;
+        SplitBox.IsChecked = s.SplitLongVideos;
         AutoSaveBox.IsChecked = s.AutoSaveCopy;
         FolderBox.Text = s.AutoSaveFolder;
         ReplayBox.IsChecked = s.ReplayEnabled;
@@ -648,6 +649,7 @@ public partial class MainWindow : Window
         s.RecordFps = Selected(RecordFpsBox, 30);
         s.Target = Selected(TargetBox, TargetPlatform.Discord);
         s.ConvertImmediately = ConvertNowBox.IsChecked == true;
+        s.SplitLongVideos = SplitBox.IsChecked == true;
         s.AutoSaveCopy = AutoSaveBox.IsChecked == true;
         s.CheckUpdates = UpdatesBox.IsChecked == true;
         s.Save();

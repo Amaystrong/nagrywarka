@@ -1041,7 +1041,7 @@ public partial class EditorWindow : Window
             int srcW = req.Crop?.W ?? _videoW;
             var results = target == TargetPlatform.Gif
                 ? new List<ConvertResult> { await Task.Run(() => AnimationExporter.ExportAsync(req, animFormat, _settings.AnimationLimitBytes, srcW, progress, token)) }
-                : await Task.Run(() => VideoConverter.ConvertSplitAsync(req, progress, token));
+                : await Task.Run(() => VideoConverter.ConvertSplitAsync(req, progress, token, _settings.SplitLongVideos));
             var files = results.Select(r => r.Path).ToList();
             var summary = results.Count == 1 ? results[0].Summary : $"{results.Count} części · " + string.Join(" + ", results.Select(r => (r.Bytes / 1_000_000.0).ToString("0.00", CultureInfo.CurrentCulture) + " MB"));
             long bytes = results.Sum(r => r.Bytes);

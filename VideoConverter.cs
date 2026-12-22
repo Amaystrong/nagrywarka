@@ -78,10 +78,10 @@ public static class VideoConverter
     /// Konwersja z automatycznym podziałem: gdy jeden plik musiałby być mocno skompresowany, film dzielony jest
     /// na równe części (każda w limicie) – nazwy *_cz1, *_cz2…; wszystkie trafiają razem do schowka.
     /// </summary>
-    public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct)
+    public static async Task<List<ConvertResult>> ConvertSplitAsync(ConvertRequest req, IProgress<ConvertProgress> progress, CancellationToken ct, bool allowSplit = true)
     {
         int parts = 1;
-        try { parts = await SuggestPartsAsync(req, ct); }
+        try { if (allowSplit) parts = await SuggestPartsAsync(req, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { }
         if (parts <= 1) return new List<ConvertResult> { await ConvertAsync(req, progress, ct) };
 
@@ -337,17 +337,19 @@ public static class VideoConverter
 
     internal static int SuggestParts(int srcW, int srcH, double totalSeconds, double speed, string fps, SizeWindow window, bool audio, VideoCodec codec)
     {
-        int HeightFor(int parts)
+        // „Mocna kompresja” = rozdzielczość poniżej 540p albo (przy FPS „auto”) mniej niż 15 klatek na sekundę.
+        bool autoFps = fps == "auto";
+        bool Good(int parts, int minH)
         {
             double partSec = totalSeconds / parts;
             double kbps = EstimateVideoKbps(window, partSec / speed, audio);
-            return SmartHeight(srcW, srcH, srcH, kbps, AutoFps(fps, partSec), codec);
+            double f = AutoFps(fps, partSec);
+            return SmartHeight(srcW, srcH, srcH, kbps, f, codec) >= minH && (!autoFps || f >= 15);
         }
-        int wholeH = HeightFor(1);
-        if (wholeH >= Math.Min(540, srcH)) return 1;
+        if (Good(1, Math.Min(540, srcH))) return 1;
         int want = Math.Min(720, srcH);
         for (int n = 2; n <= MaxParts; n++)
-            if (HeightFor(n) >= want) return n;
+            if (Good(n, want)) return n;
         return MaxParts;
     }
 

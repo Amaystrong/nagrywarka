@@ -157,6 +157,8 @@
                             <TextBlock Text="PO NAGRANIU" Style="{StaticResource SectionHeader}"/>
                             <CheckBox x:Name="ConvertNowBox" Click="Setting_Changed"
                                       Content="Od razu konwertuj i kopiuj (bez czekania na przycięcie)"/>
+                            <CheckBox x:Name="SplitBox" Click="Setting_Changed" Content="Długie filmy dziel na części w limicie (zamiast mocnej kompresji)"
+                                      ToolTip="Np. 20-minutowe nagranie na Discorda: kilka plików po 20 MB w dobrej jakości zamiast jednego rozmytego. Wszystkie części trafiają razem do schowka."/>
                             <CheckBox x:Name="AutoSaveBox" Click="Setting_Changed" Content="Zawsze zapisuj kopię na dysku w folderze:"/>
                             <DockPanel Margin="46,4,0,0">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="32" Height="30" Content="&#xE838;"
