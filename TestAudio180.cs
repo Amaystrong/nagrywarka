@@ -186,7 +186,6 @@ public partial class App
             var recNoisy = await Rec(noisy, "mowa-z-szumem");
             var recClean = await Rec(clean, "czysta-mowa");
             var methods = new List<MicDenoiser.Method> { MicDenoiser.Method.Basic };
-            if (File.Exists(MicDenoiser.RnnModel)) methods.Add(MicDenoiser.Method.RNNoise);
             if (File.Exists(MicDenoiser.DeepFilterExe)) methods.Add(MicDenoiser.Method.DeepFilterNet);
             L($"     dostępne metody: {string.Join(", ", methods.Select(MicDenoiser.Describe))}; najlepsza: {MicDenoiser.Describe(MicDenoiser.Best)}");
             double n0 = await Mean(noise), s0 = await Mean(clean);

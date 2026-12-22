@@ -6,27 +6,23 @@ namespace Nagrywarka;
 /// 1.8.0: odszumianie mikrofonu po nagraniu. Surowa ścieżka mikrofonu w nagraniu zostaje nietknięta – wynik idzie
 /// do osobnego pliku WAV w folderze sesji (można porównać wł./wył.). Metody, od najlepszej:
 ///  1. DeepFilterNet (deep-filter.exe + model, w folderze ffmpeg\deepfilter) – sieć neuronowa, najlepsza na mowę,
-///  2. RNNoise (filtr arnndn w FFmpeg + model .rnnn w ffmpeg\rnnoise),
-///  3. bez dodatkowych plików: filtr afftdn z FFmpeg (słabszy, ale zawsze dostępny).
+///  2. bez dodatkowych plików: filtr afftdn z FFmpeg (słabszy, ale zawsze dostępny).
 /// Potem łagodne wyrównanie głośności (dynaudnorm). Siła 0–100 %: domieszka oryginału (100 % = tylko odszumiony).
 /// </summary>
 public static class MicDenoiser
 {
-    public enum Method { DeepFilterNet, RNNoise, Basic }
+    public enum Method { DeepFilterNet, Basic }
 
     private static string Dir => Path.GetDirectoryName(FFmpeg.FfmpegPath ?? "") ?? "";
     internal static string DeepFilterExe => Path.Combine(Dir, "deepfilter", "deep-filter.exe");
     internal static string DeepFilterModel => Path.Combine(Dir, "deepfilter", "DeepFilterNet3_onnx.tar.gz");
-    internal static string RnnModel => Path.Combine(Dir, "rnnoise", "sh.rnnn");
 
     public static Method Best =>
-        File.Exists(DeepFilterExe) && File.Exists(DeepFilterModel) ? Method.DeepFilterNet
-        : File.Exists(RnnModel) ? Method.RNNoise : Method.Basic;
+        File.Exists(DeepFilterExe) && File.Exists(DeepFilterModel) ? Method.DeepFilterNet : Method.Basic;
 
     public static string Describe(Method m) => m switch
     {
         Method.DeepFilterNet => "DeepFilterNet",
-        Method.RNNoise => "RNNoise",
         _ => "podstawowe (FFmpeg)",
     };
 
@@ -64,8 +60,8 @@ public static class MicDenoiser
                 var df = Path.Combine(outDir, Path.GetFileName(raw));
                 if (r.ExitCode != 0 || !File.Exists(df))
                 {
-                    Log.Write("odszumianie: DeepFilterNet nie zadziałał – RNNoise / podstawowe. " + r.StdErr.Split('\n').FirstOrDefault());
-                    return await DenoiseAsync(recording, micTrack, strength, File.Exists(RnnModel) ? Method.RNNoise : Method.Basic, progress, ct);
+                    Log.Write("odszumianie: DeepFilterNet nie zadziałał – podstawowe. " + r.StdErr.Split('\n').FirstOrDefault());
+                    return await DenoiseAsync(recording, micTrack, strength, Method.Basic, progress, ct);
                 }
                 // siła: domieszka oryginału (DeepFilterNet nie ma płynnej regulacji w CLI)
                 clean = Path.Combine(dir, $"mikrofon_df.wav");
@@ -75,14 +71,6 @@ public static class MicDenoiser
                     $"[0:a]volume={s}[c];[1:a]volume={(1 - strength).ToString("0.###", CultureInfo.InvariantCulture)}[r];[c][r]amix=inputs=2:normalize=0:duration=first,{Leveling}",
                     "-c:a", "pcm_s16le", mixed);
                 File.Move(mixed, result, true);
-                return result;
-            }
-            case Method.RNNoise:
-            {
-                var model = RnnModel.Replace("\\", "/").Replace(":", "\\\\:");
-                var tmp = result + ".tmp.wav";
-                await Run(ct, "-y", "-hide_banner", "-loglevel", "error", "-i", raw, "-af", $"arnndn=m='{model}':mix={s},{Leveling}", "-c:a", "pcm_s16le", tmp);
-                File.Move(tmp, result, true);
                 return result;
             }
             default:
