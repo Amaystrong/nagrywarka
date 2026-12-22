@@ -51,7 +51,16 @@ public partial class App : Application
         var settings = _main.Settings;
         _tray = new TrayIcon(onOpen: _main.ShowFromTray, onRecord: _main.StartRecordingFromAnywhere,
             onCheckUpdates: () => _ = Updater.CheckAsync(settings, manual: true), onExit: ExitApp,
-            onReplay: () => _ = _main.SaveReplayAsync());
+            onReplay: () => _ = _main.SaveReplayAsync(),
+            onRecentCopy: () =>
+            {
+                if (RecentFiles.Latest is not { } r) return;
+                RecentFiles.Copy(r);
+                Toast.Show(null, true, "Skopiowano do schowka", r.Name);
+            },
+            onRecentShow: () => { if (RecentFiles.Latest is { } r) RecentFiles.ShowInFolder(r); },
+            onRecentSave: () => { if (RecentFiles.Latest is { } r) RecentFiles.SaveAs(r, null, settings.AutoSaveFolder); });
+        _tray.SetRecentAvailable(RecentFiles.Latest != null);
         _tray.SetHotkey(settings.HotkeyLabel);
         _tray.SetReplay(_trayReplay);
 
@@ -121,6 +130,8 @@ public partial class App : Application
     public void ShowTrayHint(string text) => _tray?.ShowBalloon(text);
 
     public void UpdateTrayHotkey(string label) => _tray?.SetHotkey(label);
+
+    public void UpdateTrayRecent(bool any) => _tray?.SetRecentAvailable(any);
 
     private string? _trayReplay;
     public void UpdateTrayReplay(string? label) { _trayReplay = label; _tray?.SetReplay(label); }

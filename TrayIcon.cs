@@ -35,7 +35,16 @@ public sealed class TrayIcon : IDisposable
         _icon.Text = tip.Length > 127 ? tip[..127] : tip;
     }
 
-    public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit, Action? onReplay = null)
+    private Forms.ToolStripMenuItem? _recentItem;
+
+    /// <summary>Pozycja „Ostatnie nagranie” widoczna, gdy jest jakiś gotowy plik.</summary>
+    public void SetRecentAvailable(bool any)
+    {
+        if (_recentItem != null) _recentItem.Visible = any;
+    }
+
+    public TrayIcon(Action onOpen, Action onRecord, Action onCheckUpdates, Action onExit, Action? onReplay = null,
+        Action? onRecentCopy = null, Action? onRecentShow = null, Action? onRecentSave = null)
     {
         System.Drawing.Icon icon;
         try
@@ -59,6 +68,19 @@ public sealed class TrayIcon : IDisposable
         _recordItem = (Forms.ToolStripMenuItem)menu.Items.Add("Nowe nagranie (Ctrl+Shift+R)", null, (_, _) => onRecord());
         _replayItem = (Forms.ToolStripMenuItem)menu.Items.Add("Zapisz powtórkę", null, (_, _) => onReplay?.Invoke());
         _replayItem.Visible = false;
+        if (onRecentCopy != null)
+        {
+            _recentItem = new Forms.ToolStripMenuItem("Ostatnie nagranie");
+            _recentItem.DropDownItems.Add("Kopiuj do schowka", null, (_, _) => onRecentCopy());
+            _recentItem.DropDownItems.Add("Pokaż w folderze", null, (_, _) => onRecentShow?.Invoke());
+            _recentItem.DropDownItems.Add("Zapisz jako…", null, (_, _) => onRecentSave?.Invoke());
+            _recentItem.DropDown.Renderer = menu.Renderer;
+            _recentItem.DropDown.BackColor = menu.BackColor;
+            _recentItem.DropDown.ForeColor = menu.ForeColor;
+            ((Forms.ToolStripDropDownMenu)_recentItem.DropDown).ShowImageMargin = false;
+            _recentItem.Visible = false;
+            menu.Items.Add(_recentItem);
+        }
         menu.Items.Add("Otwórz Nagrywarkę", null, (_, _) => onOpen());
         menu.Items.Add("Sprawdź aktualizacje", null, (_, _) => onCheckUpdates());
         menu.Items.Add(new Forms.ToolStripSeparator());

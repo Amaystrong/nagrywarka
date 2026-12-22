@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         FillControls();
         SourceInitialized += (_, _) => { RegisterHotkey(); if (!App.TestMode) { RegisterReplayHotkey(); _ = ApplyReplayAsync(); } else UpdateReplayTexts(); };
         Loaded += (_, _) => UpdateStatus();
+        InitRecent();
     }
 
     // ---------- skrót klawiszowy ----------

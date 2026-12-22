@@ -944,6 +944,7 @@ public partial class EditorWindow : Window
             _resultStale = false;
             ClipboardHelper.CopyFile(result.Path);
             AppendLog("GOTOWE: " + result.Summary);
+            RecentFiles.Register(new[] { result.Path }, result.Summary);
             SetStatus(StatusKind.Success, $"Skopiowano do schowka – wklej Ctrl+V w Discordzie / Messengerze  ·  {result.Summary}");
             SaveButton.IsEnabled = true;
             ShowFolderButton.IsEnabled = true;

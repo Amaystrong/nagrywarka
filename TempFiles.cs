@@ -1,4 +1,4 @@
-namespace Nagrywarka;
+﻿namespace Nagrywarka;
 
 /// <summary>
 /// Pliki tymczasowe w %TEMP%\Nagrywarka.
@@ -20,12 +20,14 @@ public static class TempFiles
         return dir;
     }
 
-    /// <summary>Ścieżka na plik do schowka, z czytelną nazwą (widać ją po wklejeniu w Discordzie).</summary>
-    public static string NewClipboardFile(string suffix)
+    /// <summary>
+    /// Ścieżka na gotowy plik do schowka, z czytelną nazwą (widać ją po wklejeniu w Discordzie).
+    /// Od 1.7.0 w folderze „ostatnie” (RecentFiles) – zostaje 5 ostatnich, także po ponownym uruchomieniu.
+    /// </summary>
+    public static string NewClipboardFile(string suffix, string ext = ".mp4", string baseName = "Nagranie")
     {
-        var dir = Path.Combine(ClipboardDir, Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, $"Nagranie_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{suffix}.mp4");
+        var dir = RecentFiles.NewEntryDir();
+        return Path.Combine(dir, $"{baseName}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{suffix}{ext}");
     }
 
     public static void DeleteSession(string? dir)
@@ -38,7 +40,8 @@ public static class TempFiles
     public static void Cleanup(string? keepFile = null)
     {
         var keepDir = keepFile != null ? Path.GetDirectoryName(keepFile) : null;
-        CleanDir(ClipboardDir, ClipboardKeep, keepDir);
+        CleanDir(ClipboardDir, ClipboardKeep, keepDir); // stary folder (do 1.6.5)
+        RecentFiles.Prune();
         CleanDir(SessionsDir, TimeSpan.FromHours(24), null);
         Updater.CleanupDownloads(); // stare instalatory aktualizacji (~140 MB każdy)
     }

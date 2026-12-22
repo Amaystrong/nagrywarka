@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.Runtime.InteropServices;
 using System.Windows;
 
@@ -10,10 +10,15 @@ public static class ClipboardHelper
     /// Kopiuje plik do schowka jako "plik" (CF_HDROP), tak jak Ctrl+C w Eksploratorze.
     /// Dzięki temu Ctrl+V w Discordzie/Messengerze wrzuca go jako załącznik.
     /// </summary>
-    public static void CopyFile(string path)
+    public static void CopyFile(string path) => CopyFiles(new[] { path });
+
+    /// <summary>Kilka plików naraz (np. części podzielonego nagrania) – Ctrl+V wrzuca wszystkie.</summary>
+    public static void CopyFiles(IEnumerable<string> paths)
     {
         var data = new DataObject();
-        data.SetFileDropList(new StringCollection { path });
+        var list = new StringCollection();
+        foreach (var p in paths) list.Add(p);
+        data.SetFileDropList(list);
         // DROPEFFECT_COPY – Eksplorator przy wklejeniu skopiuje plik, a nie przeniesie
         data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(1)));
 

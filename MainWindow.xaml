@@ -29,6 +29,15 @@
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
+                            <TextBlock Text="OSTATNIE NAGRANIA" Style="{StaticResource SectionHeader}"/>
+                            <StackPanel x:Name="RecentPanel"/>
+                            <TextBlock x:Name="RecentEmpty" Text="Tu pojawią się gotowe pliki po konwersji (5 ostatnich)." FontSize="12"
+                                       TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
                             <TextBlock Text="SKRÓT NAGRYWANIA (START / STOP)" Style="{StaticResource SectionHeader}"/>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="Domyślny" Margin="8,0,0,0" Padding="12,5" Click="HotkeyDefault_Click"
