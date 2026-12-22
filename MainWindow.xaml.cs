@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => { RegisterHotkey(); if (!App.TestMode) { RegisterReplayHotkey(); _ = ApplyReplayAsync(); } else UpdateReplayTexts(); };
         Loaded += (_, _) => UpdateStatus();
         InitRecent();
+        InitOpenFile();
     }
 
     // ---------- skrót klawiszowy ----------

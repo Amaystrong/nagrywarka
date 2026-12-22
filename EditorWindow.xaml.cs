@@ -16,6 +16,11 @@ public partial class EditorWindow : Window
 {
     private readonly string _recording;
     private readonly string _sessionDir;
+    /// <summary>Plik użytkownika (nie nasze nagranie): nigdy go nie zmieniamy ani nie kasujemy – tylko czytamy.</summary>
+    private readonly bool _external;
+    private readonly string _baseName = "Nagranie";
+    private bool _usingProxy;
+    private MediaInfo? _info;
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private bool _playing;
@@ -28,8 +33,10 @@ public partial class EditorWindow : Window
 
     private enum StatusKind { Ready, Busy, Success, Error, Info }
 
-    public EditorWindow(string recording, string sessionDir, AppSettings settings)
+    public EditorWindow(string recording, string sessionDir, AppSettings settings, bool external = false)
     {
+        _external = external;
+        if (external) _baseName = SafeName(Path.GetFileNameWithoutExtension(recording));
         InitializeComponent();
         DarkWindow.Apply(this);
         WindowTitleBar.Title = Title = $"Nagrywarka {Updater.Current} — przytnij i wyślij"; // numer wersji w tytule
@@ -82,11 +89,13 @@ public partial class EditorWindow : Window
             Player.Pause();
             SeekTo(Timeline.Start);
         };
-        Player.MediaFailed += (_, e) =>
+        Player.MediaFailed += async (_, e) =>
         {
             _mediaReady = false;
-            PreviewError.Visibility = Visibility.Visible;
             AppendLog("Podgląd: " + e.ErrorException?.Message);
+            // plik spoza programu, którego podgląd nie umie odtworzyć – robimy kopię podglądową (konwersja i tak bierze oryginał)
+            if (_external && !_usingProxy && _info != null && await UseProxyAsync()) return;
+            PreviewError.Visibility = Visibility.Visible;
         };
         Player.MediaEnded += (_, _) => { PausePlayback(); SeekTo(Timeline.Start); };
 
@@ -115,14 +124,30 @@ public partial class EditorWindow : Window
     {
         try
         {
-            var duration = await FFmpeg.GetDurationAsync(_recording);
+            double duration;
+            if (_external)
+            {
+                // plik z dysku: obrót z telefonu, zmienny FPS, brak dźwięku, nietypowy kodek
+                _info = await MediaInfo.ProbeAsync(_recording);
+                duration = _info.Duration;
+                _videoW = _info.Width; _videoH = _info.Height;
+                Annotations.VideoSize = new Size(_videoW, _videoH);
+                if (!_info.HasAudio) IncludeAudioBox.ToolTip = "Ten film nie ma dźwięku.";
+                AppendLog($"Plik: {Path.GetFileName(_recording)} – {_info.Codec}, {_info.Width}×{_info.Height}" +
+                    (_info.Rotation != 0 ? $", obrót {_info.Rotation}°" : "") + (_info.VariableFps ? ", zmienny FPS" : $", {_info.Fps:0.##} FPS") +
+                    (_info.HasAudio ? "" : ", bez dźwięku"));
+            }
+            else
+            {
+                duration = await FFmpeg.GetDurationAsync(_recording);
+                if (await FFmpeg.GetVideoSizeAsync(_recording) is { } size)
+                {
+                    _videoW = size.W; _videoH = size.H;
+                    Annotations.VideoSize = new Size(size.W, size.H);
+                }
+            }
             Timeline.Duration = duration;
             AnnTrack.Duration = duration;
-            if (await FFmpeg.GetVideoSizeAsync(_recording) is { } size)
-            {
-                _videoW = size.W; _videoH = size.H;
-                Annotations.VideoSize = new Size(size.W, size.H);
-            }
             Log.Write($"edytor: {_recording} czas {duration:0.0}s wideo {_videoW}x{_videoH}; okno {ActualWidth:0}x{ActualHeight:0} stan {WindowState}; DPI {VisualTreeHelper.GetDpi(this).PixelsPerDip:0.##}; podgląd {Annotations.ActualWidth:0}x{Annotations.ActualHeight:0}");
             UpdateRangeText();
         }
@@ -133,8 +158,12 @@ public partial class EditorWindow : Window
             return;
         }
 
-        Player.Source = new Uri(_recording);
-        Player.Pause(); // przy LoadedBehavior=Manual otwiera plik i pokazuje pierwszą klatkę
+        if (_external && _info is { NeedsPreviewProxy: true }) await UseProxyAsync();
+        else
+        {
+            Player.Source = new Uri(_recording);
+            Player.Pause(); // przy LoadedBehavior=Manual otwiera plik i pokazuje pierwszą klatkę
+        }
         _timer.Start();
         Activate();
 
@@ -617,6 +646,40 @@ public partial class EditorWindow : Window
         else if (e.Key == Key.Enter) { EndTextEdit(true); e.Handled = true; }
     }
 
+    // ---------- pliki spoza programu ----------
+
+    /// <summary>Kopia podglądowa w folderze sesji (obrócone / nietypowe filmy). false = nie udało się.</summary>
+    private async Task<bool> UseProxyAsync()
+    {
+        if (_info == null) return false;
+        _usingProxy = true;
+        PreviewPlaceholder.Visibility = Visibility.Visible;
+        PreviewPlaceholderText.Text = "Przygotowywanie podglądu…";
+        try
+        {
+            var proxy = await MediaInfo.MakePreviewAsync(_recording, _info, _sessionDir,
+                new Progress<double>(p => PreviewPlaceholderText.Text = $"Przygotowywanie podglądu… {p:0}%"), CancellationToken.None);
+            Player.Source = new Uri(proxy);
+            Player.Pause();
+            AppendLog("Podgląd z kopii (oryginał używany do konwersji).");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Podgląd: " + ex.Message.Split('\n')[0]);
+            PreviewPlaceholderText.Text = "Podgląd nagrania";
+            return false;
+        }
+    }
+
+    private static string SafeName(string name)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var s = new string(name.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim();
+        if (s.Length > 60) s = s[..60];
+        return s.Length == 0 ? "Film" : s;
+    }
+
     private void TextEditor_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (_editing != null) EndTextEdit(true);
@@ -919,7 +982,7 @@ public partial class EditorWindow : Window
 
         var target = _settings.Target;
         var suffix = target switch { TargetPlatform.Discord => "_discord", TargetPlatform.Messenger => "_messenger", TargetPlatform.Custom => "_limit", _ => "" };
-        var output = TempFiles.NewClipboardFile(suffix);
+        var output = TempFiles.NewClipboardFile(suffix, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
             ExportAnnotations());
@@ -1050,7 +1113,7 @@ public partial class EditorWindow : Window
     private void SaveOriginal_Click(object sender, RoutedEventArgs e)
     {
         PausePlayback();
-        if (SaveCopy(_recording, $"Nagranie_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_oryginal.mp4"))
+        if (SaveCopy(_recording, _external ? Path.GetFileName(_recording) : $"Nagranie_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_oryginal.mp4"))
             SetStatus(StatusKind.Success, "Zapisano oryginał.");
     }
 
@@ -1165,7 +1228,7 @@ public partial class EditorWindow : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        bool keptSomething = _saved || _result != null;
+        bool keptSomething = _saved || _result != null || _external; // plik z dysku zostaje tam, gdzie był
         if (!keptSomething && _cts == null)
         {
             var answer = DarkDialog.ShowModal(this,

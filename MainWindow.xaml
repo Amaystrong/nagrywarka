@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Nagrywarka"
         Title="Nagrywarka" Width="520" SizeToContent="Height" ResizeMode="CanMinimize"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen" AllowDrop="True">
     <Window.Resources>
         <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
             <Setter Property="VerticalAlignment" Value="Center"/>
@@ -26,6 +26,15 @@
                     </Button>
                     <TextBlock x:Name="HotkeyText" Margin="0,8,0,0" Foreground="{StaticResource SubtextBrush}" HorizontalAlignment="Center" FontSize="12"
                                TextWrapping="Wrap" TextAlignment="Center"/>
+                    <Button x:Name="OpenFileButton" Margin="0,12,0,0" Padding="12,8" Click="OpenFile_Click"
+                            ToolTip="Przytnij i przekonwertuj film, który już masz na dysku (np. z telefonu). Oryginał zostaje nietknięty.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8E5;" Style="{StaticResource IconText}" FontSize="14" Margin="0,0,10,0"/>
+                            <TextBlock Text="Konwertuj film z dysku…"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="albo przeciągnij plik na to okno / wklej go tu Ctrl+V" Margin="0,6,0,0" FontSize="11" HorizontalAlignment="Center"
+                               Foreground="{StaticResource DimTextBrush}"/>
 
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>

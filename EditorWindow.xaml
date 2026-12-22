@@ -33,7 +33,7 @@
                     <Grid>
                         <StackPanel x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="&#xE7F4;" Style="{StaticResource IconText}" FontSize="40" Foreground="{StaticResource DimTextBrush}"/>
-                            <TextBlock Text="Podgląd nagrania" Margin="0,10,0,0" Foreground="{StaticResource DimTextBrush}" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="PreviewPlaceholderText" Text="Podgląd nagrania" Margin="0,10,0,0" Foreground="{StaticResource DimTextBrush}" HorizontalAlignment="Center"/>
                         </StackPanel>
                         <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
                                       ScrubbingEnabled="True" Stretch="Uniform"/>
