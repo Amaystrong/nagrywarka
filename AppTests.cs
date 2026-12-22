@@ -17,6 +17,7 @@ public partial class App
         if (RunAuditTestMode(e)) return true;
         if (RunWindowsTestMode(e)) return true;
         if (RunTrimTestMode(e)) return true;
+        if (RunV170TestMode(e)) return true;
         // --zrzut "folder" "plik.mp4" – renderuje okno główne i edytor do PNG poza ekranem i kończy (podgląd wyglądu)
         var shotIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--zrzut", StringComparison.OrdinalIgnoreCase));
         if (shotIdx >= 0 && shotIdx + 2 < e.Args.Length)

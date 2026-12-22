@@ -883,11 +883,13 @@ public partial class EditorWindow : Window
         MessengerCard.IsChecked = t == TargetPlatform.Messenger;
         CustomCard.IsChecked = t == TargetPlatform.Custom;
         NoLimitCard.IsChecked = t == TargetPlatform.NoLimit;
+        GifCard.IsChecked = t == TargetPlatform.Gif;
     }
 
     private TargetPlatform? CurrentCardTarget() =>
         DiscordCard.IsChecked == true ? TargetPlatform.Discord : MessengerCard.IsChecked == true ? TargetPlatform.Messenger
-        : CustomCard.IsChecked == true ? TargetPlatform.Custom : NoLimitCard.IsChecked == true ? TargetPlatform.NoLimit : null;
+        : CustomCard.IsChecked == true ? TargetPlatform.Custom : NoLimitCard.IsChecked == true ? TargetPlatform.NoLimit
+        : GifCard.IsChecked == true ? TargetPlatform.Gif : null;
 
     private void TargetCard_Checked(object sender, RoutedEventArgs e)
     {
@@ -896,6 +898,7 @@ public partial class EditorWindow : Window
         var t = sender == DiscordCard ? TargetPlatform.Discord
               : sender == MessengerCard ? TargetPlatform.Messenger
               : sender == NoLimitCard ? TargetPlatform.NoLimit
+              : sender == GifCard ? TargetPlatform.Gif
               : TargetPlatform.Custom;
         _settings.Target = t;
         _settings.Save();
@@ -972,7 +975,7 @@ public partial class EditorWindow : Window
         _cts = new CancellationTokenSource();
         ConvertLabel.Text = "Anuluj";
         ConvertIcon.Text = "";
-        DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = false;
+        DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = GifCard.IsEnabled = false;
         CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = false;
         SaveButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
@@ -982,7 +985,9 @@ public partial class EditorWindow : Window
 
         var target = _settings.Target;
         var suffix = target switch { TargetPlatform.Discord => "_discord", TargetPlatform.Messenger => "_messenger", TargetPlatform.Custom => "_limit", _ => "" };
-        var output = TempFiles.NewClipboardFile(suffix, baseName: _baseName);
+        var animFormat = _settings.AnimationFormat == "webp" ? AnimationExporter.Format.WebP : AnimationExporter.Format.Gif;
+        var ext = target != TargetPlatform.Gif ? ".mp4" : animFormat == AnimationExporter.Format.WebP ? ".webp" : ".gif";
+        var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
             ExportAnnotations());
@@ -1002,7 +1007,11 @@ public partial class EditorWindow : Window
 
         try
         {
-            var result = await Task.Run(() => VideoConverter.ConvertAsync(req, progress, _cts.Token));
+            var token = _cts.Token;
+            int srcW = req.Crop?.W ?? _videoW;
+            var result = target == TargetPlatform.Gif
+                ? await Task.Run(() => AnimationExporter.ExportAsync(req, animFormat, _settings.AnimationLimitBytes, srcW, progress, token))
+                : await Task.Run(() => VideoConverter.ConvertAsync(req, progress, token));
             _result = result.Path;
             _resultStale = false;
             ClipboardHelper.CopyFile(result.Path);
@@ -1038,7 +1047,7 @@ public partial class EditorWindow : Window
             _cts = null;
             ConvertLabel.Text = "Konwertuj i kopiuj do schowka";
             ConvertIcon.Text = "";
-            DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = true;
+            DiscordCard.IsEnabled = MessengerCard.IsEnabled = CustomCard.IsEnabled = NoLimitCard.IsEnabled = GifCard.IsEnabled = true;
             CodecBox.IsEnabled = IncludeAudioBox.IsEnabled = FpsBox.IsEnabled = HeightBox.IsEnabled = SpeedBox.IsEnabled = true;
             Progress.Visibility = Visibility.Collapsed;
         }
@@ -1122,7 +1131,11 @@ public partial class EditorWindow : Window
         var dlg = new SaveFileDialog
         {
             FileName = suggestedName,
-            Filter = "Wideo MP4|*.mp4",
+            Filter = Path.GetExtension(suggestedName).ToLowerInvariant() switch
+            {
+                ".gif" => "Animacja GIF|*.gif", ".webp" => "Animacja WebP|*.webp", ".mp4" => "Wideo MP4|*.mp4",
+                var x => $"Wideo ({x})|*{x}",
+            },
             InitialDirectory = Directory.Exists(_settings.AutoSaveFolder)
                 ? _settings.AutoSaveFolder
                 : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
@@ -1184,7 +1197,8 @@ public partial class EditorWindow : Window
 
         var info = Math.Abs(speed - 1) > 0.001 ? $"po przyspieszeniu {FFmpeg.Inv(speed)}×: {FmtShort(outLen)}" : "długość po przycięciu";
         var window = _settings.Window(_settings.Target);
-        if (window != null && outLen > 0.05)
+        if (_settings.Target == TargetPlatform.Gif) info += "  ·  animacja bez dźwięku, rozmiar dobierany automatycznie";
+        else if (window != null && outLen > 0.05)
         {
             var kbps = VideoConverter.EstimateVideoKbps(window, outLen, _settings.IncludeAudio);
             var quality = kbps >= 6000 ? "bardzo dobra" : kbps >= 2500 ? "dobra" : kbps >= 1000 ? "średnia" : "słaba – przytnij lub przyspiesz";

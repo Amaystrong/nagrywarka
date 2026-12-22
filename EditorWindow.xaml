@@ -86,7 +86,7 @@
                 <Border Grid.Row="4" Height="1" Background="{StaticResource BorderBrush}" Margin="0,12,0,12"/>
 
                 <!-- Cel: karty -->
-                <UniformGrid Grid.Row="5" Rows="1" Columns="4">
+                <UniformGrid Grid.Row="5" Rows="1" Columns="5">
                     <RadioButton x:Name="DiscordCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="0,0,6,0" Checked="TargetCard_Checked">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="{StaticResource DiscordLogo}" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -121,7 +121,7 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="NoLimitCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked"
+                    <RadioButton x:Name="NoLimitCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="3,0,3,0" Checked="TargetCard_Checked"
                                  ToolTip="Bez limitu rozmiaru – jakość według wybranego kodeka, plik może być duży">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
@@ -131,6 +131,19 @@
                             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
                                 <TextBlock Text="Bez limitu" FontWeight="SemiBold" FontSize="14"/>
                                 <TextBlock Text="pełna jakość" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="GifCard" Style="{StaticResource CardRadio}" GroupName="Target" Margin="6,0,0,0" Checked="TargetCard_Checked"
+                                 ToolTip="Animacja bez dźwięku – odtwarza się sama w Discordzie i Messengerze. Rozmiar dobierany automatycznie (do 20 MB).">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="30" Height="30" CornerRadius="7" Background="#2E3040">
+                                <TextBlock Text="GIF" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource AccentLightBrush}"/>
+                            </Border>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="GIF" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="animacja" Foreground="{StaticResource SubtextBrush}" FontSize="12"/>
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>

@@ -1,4 +1,4 @@
-name: Wydanie (instalator)
+﻿name: Wydanie (instalator)
 
 # Uruchamia się po wypchnięciu taga v*, np.:  git tag v1.2.0 && git push origin v1.2.0
 on:
@@ -39,7 +39,9 @@ jobs:
 
       - name: FFmpeg
         shell: pwsh
-        run: ./pobierz-ffmpeg.ps1
+        run: |
+          ./pobierz-ffmpeg.ps1
+          ./pobierz-gifsicle.ps1
 
       - name: Inno Setup
         shell: pwsh

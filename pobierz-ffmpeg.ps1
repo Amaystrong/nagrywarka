@@ -24,7 +24,7 @@ if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 Expand-Archive -Path $zip -DestinationPath $tmp -Force
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 # stare pliki (np. statyczne ffmpeg.exe po ~165 MB) – zastępujemy całym zestawem z bin\
-Get-ChildItem -Path $dest -Include '*.exe','*.dll' -Recurse | Remove-Item -Force
+Get-ChildItem -Path $dest -Include '*.exe','*.dll' -Recurse | Where-Object Name -ne 'gifsicle.exe' | Remove-Item -Force
 $bin = Get-ChildItem -Path $tmp -Recurse -Directory -Filter 'bin' | Select-Object -First 1
 Get-ChildItem -Path $bin.FullName -File | Where-Object { $_.Name -ne 'ffplay.exe' } | Copy-Item -Destination $dest -Force
 Remove-Item $zip -Force

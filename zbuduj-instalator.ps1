@@ -13,6 +13,7 @@ Write-Host "Wersja: $Version"
 
 # FFmpeg w wersji shared (ffmpeg.exe + biblioteki .dll); stary statyczny zestaw bez .dll → pobierz od nowa
 if (-not (Test-Path 'ffmpeg\ffmpeg.exe') -or -not (Test-Path 'ffmpeg\avcodec-*.dll')) { & (Join-Path $here 'pobierz-ffmpeg.ps1') }
+if (-not (Test-Path 'ffmpeg\gifsicle.exe')) { & (Join-Path $here 'pobierz-gifsicle.ps1') }
 
 $out = Join-Path $here 'publish-installer'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }

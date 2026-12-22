@@ -16,7 +16,22 @@ public sealed record ConvertRequest(
     /// <summary>Zakres rozmiaru (null = bez limitu).</summary>
     SizeWindow? Window,
     /// <summary>Rysunki do wtopienia (PNG w rozdzielczości źródła + czasy na osi źródła).</summary>
-    IReadOnlyList<OverlayImage>? Overlays = null);
+    IReadOnlyList<OverlayImage>? Overlays = null,
+    /// <summary>Kadr w pikselach obrazu źródła (po obrocie) – null = cały obraz.</summary>
+    CropRect? Crop = null);
+
+/// <summary>Prostokąt kadru w pikselach źródła.</summary>
+public sealed record CropRect(int X, int Y, int W, int H)
+{
+    /// <summary>Parzyste wymiary i w granicach obrazu (yuv420p).</summary>
+    public CropRect Normalized(int srcW, int srcH)
+    {
+        int x = Math.Clamp(X, 0, Math.Max(0, srcW - 2)) & ~1, y = Math.Clamp(Y, 0, Math.Max(0, srcH - 2)) & ~1;
+        int w = Math.Clamp(W, 2, srcW - x) & ~1, h = Math.Clamp(H, 2, srcH - y) & ~1;
+        return new CropRect(x, y, w, h);
+    }
+    public string Filter => $"crop={W}:{H}:{X}:{Y}";
+}
 
 public sealed record OverlayImage(string Png, double Start, double End);
 
@@ -263,42 +278,11 @@ public static class VideoConverter
         if (File.Exists(work)) File.Delete(work);
 
         var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
-        if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
-        args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Input });
-
         var vf = new List<string>();
-        if (Math.Abs(req.Speed - 1) > 0.001) vf.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
         if (plan.Height is { } h) vf.Add($"scale=-2:'min({h},ih)':flags=lanczos");
         else vf.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2"); // yuv420p wymaga parzystych wymiarów
         vf.Add($"fps={plan.FpsText}");
-
-        // Rysunki (strzałki / ramki): przezroczyste PNG nakładane PRZED przyspieszeniem i skalowaniem,
-        // w czasie liczonym od nowego początku (przycięcie). Bez rysunków – dokładnie ta sama ścieżka co wcześniej.
-        var overlays = (req.Overlays ?? Array.Empty<OverlayImage>())
-            .Select(o => (o.Png, S: Math.Max(0, o.Start - req.TrimStart), E: o.End - req.TrimStart))
-            .Where(o => o.E > 0 && o.S < req.TrimEnd - req.TrimStart && File.Exists(o.Png))
-            .ToList();
-        if (overlays.Count == 0)
-        {
-            args.AddRange(new[] { "-map", "0:v:0" });
-            if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
-            args.AddRange(new[] { "-vf", string.Join(",", vf) });
-        }
-        else
-        {
-            foreach (var o in overlays) args.AddRange(new[] { "-i", o.Png });
-            var fc = new System.Text.StringBuilder();
-            string prev = "[0:v]";
-            for (int i = 0; i < overlays.Count; i++)
-            {
-                var (_, s, e) = overlays[i];
-                fc.Append($"{prev}[{i + 1}:v]overlay=0:0:enable='between(t,{FFmpeg.Inv(s, "0.000")},{FFmpeg.Inv(e, "0.000")})'[o{i}];");
-                prev = $"[o{i}]";
-            }
-            fc.Append($"{prev}{string.Join(",", vf)}[vout]");
-            args.AddRange(new[] { "-filter_complex", fc.ToString(), "-map", "[vout]" });
-            if (plan.Audio) args.AddRange(new[] { "-map", "0:a:0?" });
-        }
+        AddInputAndGraph(args, req, string.Join(",", vf), plan.Audio);
 
         args.AddRange(new[] { "-c:v", plan.Encoder });
         args.AddRange(VideoOptions(plan, cq, rate));
@@ -329,6 +313,49 @@ public static class VideoConverter
             throw new InvalidOperationException(
                 $"Błąd kodowania ({plan.Encoder}, CQ/CRF {cq}, bitrate {rate?.ToString() ?? "-"} kb/s).\n\n{r.StdErr.Trim()}");
         return new FileInfo(work).Length;
+    }
+
+    /// <summary>
+    /// Wejście (przycięcie) + graf obrazu: rysunki (PNG w układzie źródła, PRZED kadrem – zostają na swoim miejscu),
+    /// potem kadr, przyspieszenie i <paramref name="tail"/> (skala / FPS / paleta GIF…). Wspólne dla filmu i animacji.
+    /// </summary>
+    internal static void AddInputAndGraph(List<string> args, ConvertRequest req, string tail, bool mapAudio)
+    {
+        if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
+        args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Input });
+
+        var pre = new List<string>();
+        if (req.Crop is { } c) pre.Add(c.Filter);
+        if (Math.Abs(req.Speed - 1) > 0.001) pre.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
+        var chain = string.Join(",", pre.Append(tail).Where(x => x.Length > 0));
+
+        // Rysunki (strzałki / ramki): przezroczyste PNG nakładane PRZED kadrem, przyspieszeniem i skalowaniem,
+        // w czasie liczonym od nowego początku (przycięcie). Bez rysunków – ta sama ścieżka co wcześniej.
+        var overlays = (req.Overlays ?? Array.Empty<OverlayImage>())
+            .Select(o => (o.Png, S: Math.Max(0, o.Start - req.TrimStart), E: o.End - req.TrimStart))
+            .Where(o => o.E > 0 && o.S < req.TrimEnd - req.TrimStart && File.Exists(o.Png))
+            .ToList();
+        if (overlays.Count == 0)
+        {
+            args.AddRange(new[] { "-map", "0:v:0" });
+            if (mapAudio) args.AddRange(new[] { "-map", "0:a:0?" });
+            args.AddRange(new[] { "-vf", chain });
+        }
+        else
+        {
+            foreach (var o in overlays) args.AddRange(new[] { "-i", o.Png });
+            var fc = new System.Text.StringBuilder();
+            string prev = "[0:v]";
+            for (int i = 0; i < overlays.Count; i++)
+            {
+                var (_, s, e) = overlays[i];
+                fc.Append($"{prev}[{i + 1}:v]overlay=0:0:enable='between(t,{FFmpeg.Inv(s, "0.000")},{FFmpeg.Inv(e, "0.000")})'[o{i}];");
+                prev = $"[o{i}]";
+            }
+            fc.Append($"{prev}{chain}[vout]");
+            args.AddRange(new[] { "-filter_complex", fc.ToString(), "-map", "[vout]" });
+            if (mapAudio) args.AddRange(new[] { "-map", "0:a:0?" });
+        }
     }
 
     // SET_ENCODER_OPTIONS z .bat

@@ -3,7 +3,7 @@
 namespace Nagrywarka;
 
 // Kolejność = wartości zapisane w settings.json – nowe pozycje tylko na końcu.
-public enum TargetPlatform { Discord, Messenger, NoLimit, Custom }
+public enum TargetPlatform { Discord, Messenger, NoLimit, Custom, Gif }
 public enum VideoCodec { AV1, HEVC, H264 }
 
 /// <summary>Ustawienia zapisywane w %APPDATA%\Nagrywarka\settings.json.</summary>
@@ -136,6 +136,13 @@ public sealed class AppSettings
     ///  - Messenger: 25 000 000 B przechodzi, każdy bajt więcej nie -> 24,70–24,98 MB, cel 24,88 MB.
     ///  - Własny limit: 97–99% wpisanej wartości (1 MB = 1 000 000 B), cel 98,25%.
     /// </summary>
+    /// <summary>
+    /// Karta „GIF”: format animacji – "gif" (domyślnie: odtwarza się sam w Discordzie i Messengerze) albo "webp"
+    /// (mniejszy, do potwierdzenia prawdziwym wysłaniem). Limit: jak Discord, więc plik przechodzi w obu.
+    /// </summary>
+    public string AnimationFormat { get; set; } = "gif";
+    public long AnimationLimitBytes => Window(TargetPlatform.Discord)!.Safe;
+
     public SizeWindow? Window(TargetPlatform t) => t switch
     {
         TargetPlatform.Discord => new SizeWindow(20_600_000, 20_780_000, 20_880_000, 20_900_000),
@@ -145,13 +152,14 @@ public sealed class AppSettings
     };
     /// <summary>Kolejność na listach wyboru.</summary>
     public static readonly TargetPlatform[] TargetOrder =
-        { TargetPlatform.Discord, TargetPlatform.Messenger, TargetPlatform.Custom, TargetPlatform.NoLimit };
+        { TargetPlatform.Discord, TargetPlatform.Messenger, TargetPlatform.Custom, TargetPlatform.NoLimit, TargetPlatform.Gif };
 
     public string TargetLabel(TargetPlatform t) => t switch
     {
         TargetPlatform.Discord => "Discord (20 MB)",
         TargetPlatform.Messenger => "Messenger (25 MB)",
         TargetPlatform.Custom => $"Własny limit ({CustomLimitMb.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture)} MB)",
+        TargetPlatform.Gif => "GIF (animacja, do 20 MB)",
         _ => "Bez limitu rozmiaru",
     };
 }
