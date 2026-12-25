@@ -41,14 +41,33 @@ public sealed class RegionBorderWindow : Window
         };
         Loaded += (_, _) => Place();
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(Place);
+        // 1.9.0: nagrywane okno – ramka jedzie za oknem (co 100 ms), znika, gdy okno jest zminimalizowane
+        if (region.IsWindow)
+        {
+            _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Place(), Dispatcher);
+            Closed += (_, _) => _follow.Stop();
+        }
     }
+
+    private readonly DispatcherTimer? _follow;
+    private (int, int, int, int, bool) _last;
 
     private void Place()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, _region.X - Pad, _region.Y - Pad,
-            _region.Width + 2 * Pad, _region.Height + 2 * Pad, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+        int x = _region.X, y = _region.Y, w = _region.Width, h = _region.Height;
+        bool hide = false;
+        if (_region.IsWindow)
+        {
+            var t = WindowTarget.Refresh(_region.Window);
+            if (t == null || t.Minimized) hide = true;
+            else { x = t.Client.Left; y = t.Client.Top; w = t.ClientWidth; h = t.ClientHeight; }
+        }
+        if (_last == (x, y, w, h, hide)) return;
+        _last = (x, y, w, h, hide);
+        if (hide) { Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, -30000, -30000, 10, 10, Native.SWP_NOACTIVATE); return; }
+        Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x - Pad, y - Pad, w + 2 * Pad, h + 2 * Pad, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 }
 
@@ -236,13 +255,13 @@ public sealed class RecordingToolbar : Window
         Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
     }
 
-    public void ShowSaving()
+    public void ShowSaving(string text = "Zapisywanie nagrania…")
     {
         _timer.Stop();
         _stopBtn.Visibility = Visibility.Collapsed;
         _cancelBtn.Visibility = Visibility.Collapsed;
         _dot.Visibility = Visibility.Collapsed;
-        _status.Text = "Zapisywanie nagrania…";
+        _status.Text = text;
     }
 
     private void UpdateTime()

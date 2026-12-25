@@ -15,6 +15,8 @@ public sealed class AppSettings
     /// <summary>1.8.0: dźwięk tylko z tej aplikacji (nazwa procesu, np. „chrome”); pusty = cały komputer.</summary>
     public string SystemAudioApp { get; set; } = "";
     public bool ShowCursor { get; set; } = true;
+    /// <summary>1.9.0: ostatni tryb zaznaczania – false = obszar / cały ekran (jak dotąd), true = jedno okno.</summary>
+    public bool SelectWindowMode { get; set; } = false;
 
     // Efekty do poradników (widoczne na nagraniu) – domyślnie wyłączone
     public bool EffectCursor { get; set; } = false;

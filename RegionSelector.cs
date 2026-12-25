@@ -14,6 +14,8 @@ namespace Nagrywarka;
 ///  - przeciągnij, aby zaznaczyć obszar; zaznaczenie można potem poprawiać (8 uchwytów) i przesuwać,
 ///  - „● Nagraj” / Enter / dwuklik w środku = zatwierdź, „✕” / Esc / prawy przycisk = anuluj,
 ///  - samo kliknięcie (bez przeciągania) = cały monitor, kliknięcie poza zaznaczeniem = nowe zaznaczenie.
+/// 1.9.0: przycisk „Okno” na górnym pasku (albo klawisz W) – najechanie podświetla okno, kliknięcie je wybiera;
+///  „Lista okien” = wybór z listy. Nagrywane jest samo okno (także gdy się przesuwa), bez okien, które je zasłaniają.
 /// </summary>
 public static class RegionSelector
 {
@@ -22,13 +24,42 @@ public static class RegionSelector
 
     private static AppSettings? _settings;
     private static Action? _audioChanged;
+    private static Action<bool>? _windowModeChanged;
+
+    // ---------- 1.9.0: tryb „okno” (wspólny dla nakładek na wszystkich monitorach) ----------
+    private static bool _windowMode;
+    private static List<WindowTarget> _windows = new();
+    private static DateTime _windowsAt;
+    private static WindowTarget? _hover, _picked;
+
+    private static void SetWindowMode(bool on)
+    {
+        if (_windowMode == on) return;
+        _windowMode = on;
+        _hover = _picked = null;
+        if (on) RefreshWindowList();
+        foreach (var w in _active ?? new()) w.ModeChanged();
+        _windowModeChanged?.Invoke(on);
+    }
+
+    private static void RefreshWindowList()
+    {
+        _windows = WindowTarget.List();
+        _windowsAt = DateTime.UtcNow;
+    }
+
+    private static void RefreshAll() { foreach (var w in _active ?? new()) w.RefreshView(); }
 
     /// <param name="settings">Ustawienia TEGO nagrania (kopia domyślnych) – przełączniki na pasku „Nagraj” zmieniają tylko ją.</param>
     /// <param name="audioChanged">Wywoływane po przełączeniu dźwięku (np. odświeżenie okna głównego).</param>
-    public static Task<CaptureRegion?> SelectAsync(AppSettings? settings = null, Action? audioChanged = null)
+    public static Task<CaptureRegion?> SelectAsync(AppSettings? settings = null, Action? audioChanged = null, Action<bool>? windowModeChanged = null)
     {
         _settings = settings;
         _audioChanged = audioChanged;
+        _windowModeChanged = windowModeChanged;
+        _windowMode = settings?.SelectWindowMode == true;
+        _hover = _picked = null;
+        if (_windowMode) RefreshWindowList();
         var tcs = new TaskCompletionSource<CaptureRegion?>();
         var windows = new List<OverlayWindow>();
         _active = windows;
@@ -45,18 +76,20 @@ public static class RegionSelector
             foreach (var w in windows) if (w != owner) w.ClearSelection();
         }
 
-        foreach (var monitor in MonitorInfo.GetAll())
+        foreach (var monitor in TestMonitors ?? MonitorInfo.GetAll())
         {
             var w = new OverlayWindow(monitor, Finish, SelectionStarted);
             windows.Add(w);
             w.Show();
         }
         // okno pod kursorem dostaje fokus (Esc / Enter)
-        windows.LastOrDefault()?.Activate();
+        if (TestMonitors == null) windows.LastOrDefault()?.Activate();
         return tcs.Task;
     }
 
     private static List<OverlayWindow>? _active;
+    /// <summary>Do testów: zmyślone monitory (np. poza ekranem) zamiast prawdziwych; nakładka nie bierze wtedy fokusu.</summary>
+    internal static List<MonitorInfo>? TestMonitors;
 
     /// <summary>Anuluje trwające zaznaczanie (np. przy wyjściu z programu).</summary>
     internal static void CancelActive() { foreach (var w in _active?.ToList() ?? new()) w.CancelSelection(); }
@@ -67,6 +100,22 @@ public static class RegionSelector
     /// <summary>Do testów: (zaznaczenie, pasek) w pikselach ekranu.</summary>
     internal static (Rect Sel, Rect Bar)? TestBar() => _active?.Select(w => w.TestBar()).FirstOrDefault(x => x != null);
     internal static string TestToggleAll() => _active?.FirstOrDefault()?.TestToggleAll() ?? "brak okna";
+    /// <summary>Do testów: przyciski trybu (Obszar / Okno / Lista okien) na pierwszej nakładce.</summary>
+    internal static (Button Area, Button Window, Button List)? TestModeButtons() => _active?.FirstOrDefault()?.TestModeButtons;
+    internal static bool TestWindowMode => _windowMode;
+    /// <summary>Do testów: najechanie na punkt ekranu (piksele fizyczne) w trybie okna i kliknięcie (wybór).</summary>
+    internal static string TestHover(int x, int y, IEnumerable<WindowTarget>? snapshot = null)
+    {
+        if (snapshot != null) { _windows = snapshot.ToList(); _windowsAt = DateTime.UtcNow.AddHours(1); }
+        _hover = WindowTarget.At(x, y, _windows);
+        RefreshAll();
+        return _hover?.Label ?? "brak";
+    }
+    internal static void TestPick(WindowTarget w) { _picked = w; RefreshAll(); }
+    internal static void TestSnapshot(string path) => _active?.FirstOrDefault()?.TestSnapshot(path);
+    internal static void TestConfirm() => _active?.FirstOrDefault(w => w.HoldsPicked)?.TestConfirm();
+    internal static (Rect Sel, string Label, bool BarVisible)? TestWindowView() =>
+        _active?.Select(w => w.TestWindowView()).FirstOrDefault(v => v != null);
 #endif
 
     private static void ToggleAudio(bool microphone) =>
@@ -147,24 +196,40 @@ public static class RegionSelector
                 Visibility = Visibility.Collapsed,
                 IsHitTestVisible = false,
             };
+            _hintText = new TextBlock { Foreground = Brushes.White, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 4, 0) };
+            _areaBtn = MakeModeButton("\uE9A6", "Obszar", "Obszar albo cały ekran (W)");
+            _windowBtn = MakeModeButton("\uE737", "Okno", "Nagraj jedno okno – także gdy je przesuwasz (W)");
+            _areaBtn.Click += (_, _) => SetWindowMode(false);
+            _windowBtn.Click += (_, _) => SetWindowMode(true);
+            _listBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["IconButton"],
+                Content = "Lista okien ▾", FontFamily = new FontFamily("Segoe UI"), FontSize = 13,
+                Width = double.NaN, Height = 30, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(8, 0, 0, 0),
+                Cursor = Cursors.Hand, ToolTip = "Wybierz okno z listy",
+            };
+            _listBtn.Click += (_, _) => ShowWindowList();
+            var modePanel = new StackPanel { Orientation = Orientation.Horizontal };
+            modePanel.Children.Add(_areaBtn);
+            modePanel.Children.Add(_windowBtn);
+            modePanel.Children.Add(_hintText);
+            modePanel.Children.Add(_listBtn);
             _hint = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(235, 0x1E, 0x1F, 0x25)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(16, 9, 16, 9),
+                Padding = new Thickness(6, 5, 12, 5),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 24, 0, 0),
-                IsHitTestVisible = false,
-                Child = new TextBlock
-                {
-                    Foreground = Brushes.White,
-                    FontSize = 14,
-                    Text = "Przeciągnij, aby zaznaczyć obszar  ·  kliknij = cały ekran  ·  Esc = anuluj",
-                },
+                Cursor = Cursors.Arrow,
+                Child = modePanel,
             };
+            _hint.MouseLeftButtonDown += (_, e) => e.Handled = true; // klik w pasek trybu nie zaczyna zaznaczania
+            UpdateModeButtons();
+            if (_windowMode) Cursor = Cursors.Hand;
 
             _canvas = new Canvas();
             _canvas.Children.Add(_dim);
@@ -205,11 +270,162 @@ public static class RegionSelector
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) { Cancel(); e.Handled = true; }
-                else if (e.Key == Key.Enter && _sel != null) { Confirm(); e.Handled = true; }
+                else if (e.Key == Key.Enter && (_sel != null || _picked != null)) { Confirm(); e.Handled = true; }
                 else if (e.Key == Key.S) { ToggleAudio(microphone: false); e.Handled = true; }
                 else if (e.Key == Key.M) { ToggleAudio(microphone: true); e.Handled = true; }
+                else if (e.Key == Key.W) { SetWindowMode(!_windowMode); e.Handled = true; }
             };
         }
+
+        // ---------- 1.9.0: tryb okna ----------
+
+        private readonly TextBlock _hintText;
+        private readonly Button _areaBtn, _windowBtn, _listBtn;
+
+        /// <summary>Przycisk trybu: własny szablon (tło z właściwości Background – wybrany = kolor akcentu).</summary>
+        private static Button MakeModeButton(string glyph, string text, string tip)
+        {
+            var bd = new FrameworkElementFactory(typeof(Border));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            var b = new Button
+            {
+                Template = new ControlTemplate(typeof(Button)) { VisualTree = bd },
+                Height = 30, Padding = new Thickness(10, 0, 12, 0), Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand, ToolTip = tip, Focusable = false,
+            };
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+            sp.Children.Add(new TextBlock { Text = text, FontFamily = new FontFamily("Segoe UI"), FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            b.Content = sp;
+            return b;
+        }
+
+        private void UpdateModeButtons()
+        {
+            var on = (Brush)Application.Current.Resources["AccentBrush"];
+            var off = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33));
+            _areaBtn.Background = _windowMode ? off : on;
+            _windowBtn.Background = _windowMode ? on : off;
+            _areaBtn.Foreground = _windowBtn.Foreground = Brushes.White;
+            _listBtn.Visibility = _windowMode ? Visibility.Visible : Visibility.Collapsed;
+            _hintText.Text = _windowMode
+                ? "Najedź na okno i kliknij  ·  Esc = anuluj"
+                : "Przeciągnij, aby zaznaczyć obszar  ·  kliknij = cały ekran  ·  Esc = anuluj";
+        }
+
+        public void ModeChanged()
+        {
+            if (_done) return;
+            ReleaseMouseCapture();
+            _sel = null;
+            _mode = Mode.Idle;
+            UpdateModeButtons();
+            Cursor = _windowMode ? Cursors.Hand : Cursors.Cross;
+            Refresh();
+        }
+
+        public void RefreshView() { if (!_done) Refresh(); }
+
+        /// <summary>Czy wybrane okno „należy” do tego monitora (środek obszaru klienta) – tu pokazujemy pasek „Nagraj”.</summary>
+        internal bool HoldsPicked => _picked is { } w && Contains(_monitor, (w.Client.Left + w.Client.Right) / 2, (w.Client.Top + w.Client.Bottom) / 2);
+
+        private static bool Contains(MonitorInfo m, int x, int y) => x >= m.Left && x < m.Right && y >= m.Top && y < m.Bottom;
+
+        private Point ToScreen(Point p)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Point(_monitor.Left + p.X * dpi.DpiScaleX, _monitor.Top + p.Y * dpi.DpiScaleY);
+        }
+
+        /// <summary>Prostokąt (piksele fizyczne ekranu) → DIP tej nakładki.</summary>
+        private Rect ToLocal(Native.RECT r)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Rect(new Point((r.Left - _monitor.Left) / dpi.DpiScaleX, (r.Top - _monitor.Top) / dpi.DpiScaleY),
+                            new Point((r.Right - _monitor.Left) / dpi.DpiScaleX, (r.Bottom - _monitor.Top) / dpi.DpiScaleY));
+        }
+
+        private void WindowHover(Point local)
+        {
+            if ((DateTime.UtcNow - _windowsAt).TotalMilliseconds > 700) RefreshWindowList();
+            var sp = ToScreen(local);
+            var w = WindowTarget.At((int)sp.X, (int)sp.Y, _windows);
+            if (w?.Handle == _hover?.Handle) return;
+            _hover = w;
+            RefreshAll();
+        }
+
+        private void WindowPick()
+        {
+            if (_hover == null) return;
+            _picked = _hover;
+            RefreshAll();
+        }
+
+        private void ConfirmWindow()
+        {
+            if (_done || _picked == null) return;
+            var now = WindowTarget.Refresh(_picked.Handle);
+            if (now == null) { _picked = _hover = null; RefreshWindowList(); RefreshAll(); return; }
+            if (now.Protected) { _protectedWarning = true; Refresh(); return; }
+            if (now.ClientWidth < 32 || now.ClientHeight < 32) return;
+            _done = true;
+            _finish(now.ToRegion());
+        }
+
+        private bool _protectedWarning;
+
+        private void ShowWindowList()
+        {
+            var menu = new ContextMenu { PlacementTarget = _listBtn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            var all = WindowTarget.List(includeMinimized: true);
+            if (all.Count == 0) menu.Items.Add(new MenuItem { Header = "Brak okien do nagrania", IsEnabled = false });
+            foreach (var w in all.Take(25))
+            {
+                var label = w.Label + (w.ProcessName.Length > 0 && !w.Label.Contains(w.ProcessName, StringComparison.OrdinalIgnoreCase) ? $"  ({w.ProcessName})" : "")
+                    + (w.Minimized ? "  – zminimalizowane" : "");
+                var item = new MenuItem { Header = label };
+                item.Click += async (_, _) =>
+                {
+                    if (w.Minimized) { w.RestoreIfMinimized(); await Task.Delay(350); }
+                    RefreshWindowList();
+                    _picked = _hover = WindowTarget.Refresh(w.Handle);
+                    RefreshAll();
+                };
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+
+#if DEBUG
+        internal (Button, Button, Button) TestModeButtons => (_areaBtn, _windowBtn, _listBtn);
+        internal void TestConfirm() => ConfirmWindow();
+        internal void TestSnapshot(string path)
+        {
+            var el = (FrameworkElement)Content;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(el.ActualWidth * dpi.DpiScaleX), (int)(el.ActualHeight * dpi.DpiScaleY),
+                96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x40, 0x60, 0x80)), null, new Rect(0, 0, el.ActualWidth, el.ActualHeight)); // „pulpit” pod nakładką
+                dc.DrawRectangle(new VisualBrush(el), null, new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+            }
+            rtb.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(path);
+            enc.Save(fs);
+        }
+        internal (Rect Sel, string Label, bool BarVisible)? TestWindowView() =>
+            _sel is { } r && _windowMode ? (new Rect(ToScreen(r.TopLeft), ToScreen(r.BottomRight)), _sizeText.Text, _bar.Visibility == Visibility.Visible) : null;
+#endif
 
         // ---------- pasek „● Nagraj  ✕” przy zaznaczeniu ----------
 
@@ -353,6 +569,7 @@ public static class RegionSelector
 
         private void Confirm()
         {
+            if (_windowMode) { ConfirmWindow(); return; }
             if (_done || _sel is not { } r) return;
             var px = ToPixels(r);
             if (px.W < 32 || px.H < 32) return;
@@ -402,6 +619,13 @@ public static class RegionSelector
         {
             if (_done) return;
             var p = e.GetPosition(this);
+            if (_windowMode)
+            {
+                WindowHover(p);
+                if (e.ClickCount == 2 && _picked != null && _hover?.Handle == _picked.Handle) { ConfirmWindow(); return; }
+                WindowPick();
+                return;
+            }
             var zone = HitZone(p);
             if (e.ClickCount == 2 && zone == Zone.Inside) { Confirm(); return; }
 
@@ -426,6 +650,7 @@ public static class RegionSelector
         private void OnMove(object sender, MouseEventArgs e)
         {
             var p = e.GetPosition(this);
+            if (_windowMode) { if (!_done) WindowHover(p); return; }
             switch (_mode)
             {
                 case Mode.Drawing:
@@ -453,6 +678,7 @@ public static class RegionSelector
 
         private void OnUp(object sender, MouseButtonEventArgs e)
         {
+            if (_windowMode) return;
             if (_done || _mode == Mode.Idle || _mode == Mode.Editing) return;
             ReleaseMouseCapture();
             var mode = _mode;
@@ -499,6 +725,74 @@ public static class RegionSelector
 
         private void Refresh()
         {
+            if (_windowMode) { RefreshWindowMode(); return; }
+            RefreshArea();
+        }
+
+        /// <summary>Tryb okna: przyciemnienie wszystkiego poza obszarem klienta podświetlonego / wybranego okna.</summary>
+        private void RefreshWindowMode()
+        {
+            var full = new RectangleGeometry(new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1)));
+            foreach (var h in _handles.Values) h.Visibility = Visibility.Collapsed;
+            _hint.Visibility = Visibility.Visible;
+            var w = _picked ?? _hover;
+            if (w == null)
+            {
+                _sel = null;
+                _dim.Data = full;
+                _selection.Visibility = _sizeLabel.Visibility = _bar.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var r = ToLocal(w.Client);
+            _sel = r;
+            _dim.Data = new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(r));
+            bool picked = _picked != null && w.Handle == _picked.Handle;
+            _selection.Stroke = picked ? Brushes.White : (Brush)Application.Current.Resources["AccentBrush"];
+            _selection.StrokeThickness = picked ? 1.5 : 3;
+            _selection.StrokeDashArray = picked ? new DoubleCollection { 4, 3 } : null;
+            Canvas.SetLeft(_selection, r.X); Canvas.SetTop(_selection, r.Y);
+            _selection.Width = Math.Max(0, r.Width); _selection.Height = Math.Max(0, r.Height);
+            bool visibleHere = r.IntersectsWith(new Rect(0, 0, ActualWidth, ActualHeight));
+            _selection.Visibility = visibleHere ? Visibility.Visible : Visibility.Collapsed;
+
+            bool prot = picked && _protectedWarning;
+            _sizeText.Text = prot ? "To okno blokuje nagrywanie – wybierz inne albo nagraj obszar"
+                                  : $"{w.Label}  ·  {w.ClientWidth & ~1} × {w.ClientHeight & ~1}";
+            _sizeText.Foreground = prot ? new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x8A)) : Brushes.White;
+            var labelPos = new Point(Math.Clamp(r.X, 0, Math.Max(0, ActualWidth - 200)), r.Y > 30 ? r.Y - 28 : Math.Max(0, r.Y) + 6);
+            Canvas.SetLeft(_sizeLabel, labelPos.X); Canvas.SetTop(_sizeLabel, labelPos.Y);
+            _sizeLabel.Visibility = visibleHere ? Visibility.Visible : Visibility.Collapsed;
+
+            _bar.Visibility = picked && HoldsPicked ? Visibility.Visible : Visibility.Collapsed;
+            if (_bar.Visibility == Visibility.Visible)
+            {
+                _bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var work = new Rect(
+                    new Point((_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY),
+                    new Point((_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkBottom - _monitor.Top) / dpi.DpiScaleY));
+                var clipped = Rect.Intersect(r, work);
+                var pos = BarPosition(clipped.IsEmpty ? r : clipped, _bar.DesiredSize, work);
+                Canvas.SetLeft(_bar, pos.X); Canvas.SetTop(_bar, pos.Y);
+                // napis z nazwą okna nie może chować się pod paskiem
+                _sizeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                var bar = new Rect(pos, _bar.DesiredSize);
+                var label = new Rect(labelPos, _sizeLabel.DesiredSize);
+                if (bar.IntersectsWith(label))
+                {
+                    label.Y = Math.Max(0, r.Y) + 6;
+                    if (bar.IntersectsWith(label)) label.Y = bar.Bottom + 4;
+                    Canvas.SetTop(_sizeLabel, label.Y);
+                }
+            }
+        }
+
+        private void RefreshArea()
+        {
+            _selection.Stroke = Brushes.White;
+            _selection.StrokeThickness = 1.5;
+            _selection.StrokeDashArray = new DoubleCollection { 4, 3 };
+            _sizeText.Foreground = Brushes.White;
             var full = new RectangleGeometry(new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1)));
             if (_sel is not { } r || r.Width < 1 || r.Height < 1)
             {

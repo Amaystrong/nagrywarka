@@ -483,6 +483,7 @@ public partial class MainWindow : Window
         RegionBorderWindow? border = null;
         ScreenRecorder? recorder = null;
         RecordingEffects? effects = null;
+        InputLog? input = null;
         string? session = null;
         try
         {
@@ -494,7 +495,7 @@ public partial class MainWindow : Window
 
             // ustawienia z okna głównego to domyślne – przełączniki na pasku „Nagraj” zmieniają tylko kopię dla tego nagrania
             var rec = _settings.CopyForRecording();
-            var region = await RegionSelector.SelectAsync(rec);
+            var region = await RegionSelector.SelectAsync(rec, windowModeChanged: on => { _settings.SelectWindowMode = on; _settings.Save(); });
             if (region == null) { Restore(previousState, wasVisible); return; }
 
             border = new RegionBorderWindow(region);
@@ -525,24 +526,47 @@ public partial class MainWindow : Window
             _stopTcs = new TaskCompletionSource<bool>();
             _toolbar.StopRequested += k => _stopTcs?.TrySetResult(k);
             _toolbar.ShowRecording(() => recorder.Elapsed);
+            // 1.9.0: nagrywane okno zamknięte → koniec nagrania, plik zostaje
+            bool windowClosed = false;
+            recorder.CaptureEnded += () => Dispatcher.BeginInvoke(() => { windowClosed = true; _stopTcs?.TrySetResult(true); });
 
-            // efekty do poradników (kursor / kliknięcia / klawisze) – tylko w trakcie nagrywania
-            if (RecordingEffects.AnyEnabled(rec))
+            // efekty do poradników (kursor / kliknięcia / klawisze) – tylko w trakcie nagrywania.
+            // Tryb okna: okienka efektów nie trafiają do nagrania okna – zapisujemy zdarzenia i wtapiamy je po zatrzymaniu.
+            bool burnEffects = region.IsWindow && RecordingEffects.AnyEnabled(rec);
+            if (RecordingEffects.AnyEnabled(rec) && !region.IsWindow)
             {
                 try { effects = new RecordingEffects(region, rec); effects.Start(); }
                 catch { effects?.Dispose(); effects = null; }
             }
+            // 1.9.0: pozycje i czasy kliknięć (do płynnego przybliżenia w edytorze)
+            try { input = new InputLog(region, recorder.OutputSize.Width, recorder.OutputSize.Height, rec, cursorAndKeys: burnEffects); input.Start(); }
+            catch (Exception ex) { Log.Write("kliknięcia: " + ex.Message); input?.Dispose(); input = null; }
 
             var keep = await _stopTcs.Task;
             _stopTcs = null;
             effects?.Dispose();
             effects = null;
+            input?.Stop();
             _toolbar.ShowSaving();
 
             string file;
             try
             {
                 file = await recorder.StopAsync();
+                if (keep && input != null)
+                {
+                    double dur = await FFmpeg.GetDurationAsync(file);
+                    input.SaveClicks(session, dur, recorder.StopClock);
+                    if (burnEffects && EffectsBurner.HasWork(input, rec))
+                    {
+                        _toolbar.ShowSaving("Dodaję efekty…");
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        var res = await EffectsBurner.BurnAsync(file, input, rec, recorder.StopClock, recorder.EncoderName,
+                            new Progress<double>(p => _toolbar?.ShowSaving($"Dodaję efekty… {p:P0}")));
+                        Log.Write($"efekty w nagraniu okna: {(res.Done ? "dodane" : "pominięte")} ({res.Info}), {sw.ElapsedMilliseconds} ms");
+                    }
+                }
+                if (windowClosed && keep) Toast.Show(null, true, "Nagrywane okno zostało zamknięte", "Nagranie zapisane do tej chwili");
             }
             catch (Exception ex)
             {
@@ -569,6 +593,7 @@ public partial class MainWindow : Window
         {
             _stopTcs = null;
             effects?.Dispose(); // haki zawsze zdjęte – także przy błędzie
+            input?.Dispose();
             CloseOverlays(ref border);
             recorder?.Dispose();
             _busy = false;

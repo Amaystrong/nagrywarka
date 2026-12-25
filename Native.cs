@@ -126,6 +126,10 @@ public sealed record CaptureRegion(MonitorInfo Monitor, int X, int Y, int Width,
     public int MonitorOffsetY => Y - Monitor.Top;
     public int Right => X + Width;
     public int Bottom => Y + Height;
+    /// <summary>1.9.0: nagrywanie jednego okna (Windows Graphics Capture) – uchwyt okna; Zero = obszar ekranu (ddagrab).</summary>
+    public IntPtr Window { get; init; }
+    public string WindowTitle { get; init; } = "";
+    public bool IsWindow => Window != IntPtr.Zero;
 }
 
 /// <summary>Obiekt zadania Windows: procesy w nim giną razem z Nagrywarką (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).</summary>
