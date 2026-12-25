@@ -138,4 +138,5 @@ Instalator (do `dist\NagrywarkaSetup-X.Y.Z.exe`): `powershell -ExecutionPolicy B
 Windows 10 (1809+) lub 11, 64-bit. AV1 sprzętowo: NVIDIA RTX 40xx+, AMD RX 7000+ albo Intel Arc / Core Ultra;
 na starszym sprzęcie AV1 koduje procesor (SVT-AV1) – wtedy szybciej będzie z H.264.
 
-FFmpeg: build BtbN „win64-gpl” (GPLv3) – https://github.com/BtbN/FFmpeg-Builds, szczegóły w `installer\FFmpeg-LICENSE.txt`.
+FFmpeg (2.0.1): własny lżejszy build (GPL-2.0-or-later, 44,5 MB zamiast 188 MB) – przepis w `ffmpeg-lekki\`, budowany w GitHub Actions
+(`.github/workflows/ffmpeg-lekki.yml`), sprawdzany `ffmpeg-lekki\porownaj.ps1`; szczegóły w `installer\FFmpeg-LICENSE.txt`.

@@ -1,4 +1,4 @@
-NAGRYWARKA – informacje o licencjach
+﻿NAGRYWARKA – informacje o licencjach
 
 Nagrywarka – nagrywanie ekranu i konwersja pod Discord / Messenger.
 Program jest darmowy. Instalując go, akceptujesz poniższe informacje o dołączonych składnikach.
@@ -6,17 +6,20 @@ Program jest darmowy. Instalując go, akceptujesz poniższe informacje o dołąc
 ------------------------------------------------------------
 FFmpeg
 ------------------------------------------------------------
-Program zawiera FFmpeg (ffmpeg.exe, ffprobe.exe) – https://ffmpeg.org
-Użyta kompilacja: BtbN FFmpeg-Builds, wariant "win64-gpl"
-  https://github.com/BtbN/FFmpeg-Builds
+Program zawiera FFmpeg (ffmpeg.exe, ffprobe.exe i biblioteki .dll w folderze ffmpeg) – https://ffmpeg.org
+Użyta kompilacja: własna, lżejsza („nagrywarka-lekki”) – tylko składniki potrzebne Nagrywarce,
+ten sam kod FFmpeg (commit 7deb6639f9) co wcześniej używana kompilacja BtbN, z bibliotekami
+x264, x265, SVT-AV1, dav1d, LAME, Opus, libwebp, FreeType, HarfBuzz, libvpl, zlib oraz nagłówkami NVENC/AMF.
 
-FFmpeg w tej kompilacji jest objęty licencją GNU General Public License w wersji 3 (GPLv3)
-  https://www.gnu.org/licenses/gpl-3.0.html
-Kod źródłowy FFmpeg i skrypty kompilacji:
-  https://github.com/FFmpeg/FFmpeg
-  https://github.com/BtbN/FFmpeg-Builds
+FFmpeg w tej kompilacji jest objęty licencją GNU General Public License w wersji 2 lub nowszej (GPL-2.0-or-later)
+  https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Teksty licencji wszystkich składników: ffmpeg\LICENCJE
+Dokładne źródła (adresy, wersje, sumy SHA-256) i ustawienia kompilacji: ffmpeg\ZRODLA-I-LICENCJE.txt
+Przepis kompilacji (skrypt i lista źródeł): ffmpeg\LICENCJE\zbuduj.sh, ffmpeg\LICENCJE\zrodla.txt
+oraz folder ffmpeg-lekki w repozytorium https://github.com/Amaystrong/nagrywarka
+Kod źródłowy FFmpeg: https://github.com/FFmpeg/FFmpeg
 
-FFmpeg jest uruchamiany jako osobny program; pliki ffmpeg.exe i ffprobe.exe są dołączone bez zmian.
+FFmpeg jest uruchamiany jako osobny program.
 
 ------------------------------------------------------------
 Inne składniki
