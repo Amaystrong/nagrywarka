@@ -1,4 +1,4 @@
-#if DEBUG
+﻿#if DEBUG
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
@@ -205,7 +205,7 @@ public partial class App
                 var r = await idle.FinishAsync("spoczynek (okno testowe z animacją)");
                 rows.Add(r); L(r.Line());
             }
-            foreach (var mode in new[] { "ekran", "obszar", "okno" })
+            foreach (var mode in label.StartsWith("edytor") ? Array.Empty<string>() : new[] { "ekran", "obszar", "okno" })
             {
                 try { var r = await RecordPerfAsync(dir, mode, anim, L); rows.Add(r); L(r.Line()); }
                 catch (Exception ex) { L($"{mode}: WYJĄTEK {ex.Message}"); }
@@ -376,7 +376,7 @@ public partial class App
         var clip = Path.Combine(dir, "film-1080p60.mp4");
         if (!File.Exists(clip))
             await Ff190("-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=60:d=20", "-f", "lavfi", "-i", "sine=f=330:d=20",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip);
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "120", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip); // GOP 2 s jak w nagraniach
         var settings = AppSettings.Load();
         settings.Target = TargetPlatform.Discord; settings.Codec = VideoCodec.H264; settings.ConvertImmediately = false;
         var session = TempFiles.NewSession();
@@ -429,33 +429,63 @@ public partial class App
             {
                 double t0 = mv[0].Wall, p0 = mv[0].Pos;
                 double dev = mv.Max(p => Math.Abs((p.Pos - p0) - (p.Wall - t0)));
-                r.Extra["odchyłka znacznika od czasu"] = $"{dev * 1000:0} ms";
+                r.Extra["dryf znacznika względem zegara"] = $"{dev * 1000:0} ms";
+                // równomierność: w każdej klatce ekranu znacznik powinien przesunąć się o tyle, ile minęło czasu
+                var err = new List<double>();
+                for (int i = 1; i < mv.Count; i++) err.Add(Math.Abs((mv[i].Pos - mv[i - 1].Pos) - (mv[i].Wall - mv[i - 1].Wall)) * 1000);
+                err.Sort();
+                r.Extra["nierówność kroku znacznika"] = $"99% ≤ {err[(int)(err.Count * 0.99)]:0.0} ms, maks. {err[^1]:0.0} ms";
             }
             return r;
         }
 
         rows.Add(await Play("edytor: odtwarzanie 1080p60", 1, 4));
 
-        // przewijanie: 120 kroków przeciągania znacznika w 2 s
+        // przewijanie: jedno przeciągnięcie znacznika, 120 ruchów w 2 s (2 → 14 s), jak ręką
         {
             var probe = new PerfProbe(dir, 3);
             probe.Baseline();
-            var handler = new List<double>();
+            var tl = ed.TestTimeline;
+            var lag = new List<double>();
+            tl.TestBeginPlayheadDrag();
             for (int i = 0; i < 120; i++)
             {
-                var t0 = Stopwatch.GetTimestamp();
-                ed.TestDragPlayhead(2 + i * 0.1);
-                handler.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                tl.TestMovePlayhead(2 + i * 0.1);
                 await Task.Delay(16);
+                lag.Add(Math.Abs(ed.TestPlayerPosition - ed.TestPosition));
             }
+            tl.TestEndPlayheadDrag();
             var sw4 = Stopwatch.StartNew();
             // po puszczeniu: kiedy odtwarzacz stanie w miejscu znacznika
-            while (Math.Abs(ed.TestPlayerPosition - ed.TestPosition) > 0.05 && sw4.ElapsedMilliseconds < 3000) await Task.Delay(5);
-            var r = await probe.FinishAsync("edytor: przewijanie (120 kroków / 2 s)");
-            handler.Sort();
-            r.Extra["obsługa kroku"] = $"śr. {handler.Average():0.0} ms, maks. {handler[^1]:0.0} ms";
-            r.Extra["odtwarzacz w miejscu znacznika po"] = $"{sw4.ElapsedMilliseconds} ms";
+            var trace = new List<string>();
+            while (Math.Abs(ed.TestPlayerPosition - ed.TestPosition) > 0.05 && sw4.ElapsedMilliseconds < 4000)
+            {
+                if (trace.Count < 15 && sw4.ElapsedMilliseconds / 100 >= trace.Count) trace.Add($"{sw4.ElapsedMilliseconds}ms: odtw. {ed.TestPlayerPosition:0.00} znacznik {ed.TestPosition:0.00}");
+                await Task.Delay(5);
+            }
+            L("     po puszczeniu: " + string.Join(" | ", trace));
+            long settled = sw4.ElapsedMilliseconds;
+            var r = await probe.FinishAsync("edytor: przewijanie (120 ruchów / 2 s)");
+            lag.Sort();
+            r.Extra["podgląd za znacznikiem w trakcie"] = $"śr. {lag.Average() * 1000:0} ms filmu, maks. {lag[^1] * 1000:0} ms";
+            r.Extra["odtwarzacz w miejscu znacznika po puszczeniu"] = $"{settled} ms";
             rows.Add(r);
+        }
+
+        // pojedyncze przewinięcie w pauzie: po jakim czasie odtwarzacz podaje nową pozycję
+        {
+            await Task.Delay(1500);
+            var sw6 = Stopwatch.StartNew();
+            ed.TestSeek(7.3);
+            var seen = new List<string>();
+            double lastP = -1;
+            while (sw6.ElapsedMilliseconds < 3000)
+            {
+                var p = ed.TestPlayerPosition;
+                if (p != lastP) { seen.Add($"{sw6.ElapsedMilliseconds}ms:{p:0.00}"); lastP = p; }
+                await Task.Delay(5);
+            }
+            L("     pojedyncze przewinięcie do 7,3 s – pozycja odtwarzacza: " + string.Join(" ", seen.Take(12)));
         }
 
         // przybliżenie + rozmycie: odtwarzanie z podglądem przekształcenia co klatkę

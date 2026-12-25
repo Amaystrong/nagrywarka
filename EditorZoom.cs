@@ -14,7 +14,6 @@ public partial class EditorWindow
     private readonly Stack<List<ZoomBlock>> _zoomUndo = new();
     private double _srcFps = 30;
     private InputLog.SavedClicks? _clicks;
-    private bool _zoomRendering;
 
     private bool ZoomOn => ZoomBox.IsChecked == true;
 
@@ -176,7 +175,6 @@ public partial class EditorWindow
     private void UpdateZoomPreview(double t)
     {
         bool active = ZoomOn && _zoom.Count > 0 && ZoomTrackBar.Selected == null && !Crop.Active;
-        SetZoomRendering(active && _playing);
         if (ZoomEdit.Visibility == Visibility.Visible) { ZoomEdit.Time = t; ZoomEdit.Refresh(); }
         if (!active) { ZoomHost.RenderTransform = Transform.Identity; return; }
         var frame = ZoomFrame;
@@ -193,19 +191,58 @@ public partial class EditorWindow
         ZoomHost.RenderTransform = new MatrixTransform(k, 0, 0, k, cx - vx * k, cy - vy * k);
     }
 
-    /// <summary>W trakcie odtwarzania podgląd przybliżenia odświeża się z każdą klatką ekranu (nie co 40 ms).</summary>
-    private void SetZoomRendering(bool on)
+    // ---------- 2.0.0: odtwarzanie co klatkę ekranu ----------
+
+    private readonly System.Diagnostics.Stopwatch _playClock = System.Diagnostics.Stopwatch.StartNew();
+    private bool _playFrames;
+    private double _rawPos = -1, _rawAt, _shownPos, _lastFrameAt;
+
+    /// <summary>
+    /// Znacznik, czas, rysunki, rozmycia i przybliżenie odświeżane z każdą klatką ekranu (wcześniej co 40 ms, czyli ~21 razy
+    /// na sekundę i nierówno). Pozycja odtwarzacza zmienia się skokami, więc znacznik idzie własnym zegarem i jest łagodnie
+    /// dociągany do odtwarzacza (duża różnica – np. po przewinięciu – od razu).
+    /// </summary>
+    private void StartPlayFrames()
     {
-        if (on == _zoomRendering) return;
-        _zoomRendering = on;
-        if (on) CompositionTarget.Rendering += OnZoomFrame;
-        else CompositionTarget.Rendering -= OnZoomFrame;
+        if (_playFrames) return;
+        _playFrames = true;
+        _rawPos = -1;
+        _shownPos = Timeline.Position;
+        _lastFrameAt = _playClock.Elapsed.TotalSeconds;
+        CompositionTarget.Rendering += OnPlayFrame;
     }
 
-    private void OnZoomFrame(object? sender, EventArgs e)
+    private void StopPlayFrames()
     {
-        if (!_playing || !_mediaReady) { SetZoomRendering(false); UpdateZoomPreview(Timeline.Position); return; }
-        UpdateZoomPreview(Player.Position.TotalSeconds);
+        if (!_playFrames) return;
+        _playFrames = false;
+        CompositionTarget.Rendering -= OnPlayFrame;
+    }
+
+    private void OnPlayFrame(object? sender, EventArgs e)
+    {
+        if (!_playing || !_mediaReady) { StopPlayFrames(); return; }
+        double now = _playClock.Elapsed.TotalSeconds;
+        double dt = Math.Clamp(now - _lastFrameAt, 0, 0.1);
+        _lastFrameAt = now;
+        double raw = Player.Position.TotalSeconds;
+        if (raw != _rawPos) { _rawPos = raw; _rawAt = now; }
+        double est = _rawPos + Math.Min(0.2, now - _rawAt); // od ostatniej zmiany pozycji film szedł dalej
+        _shownPos += dt;
+        double err = est - _shownPos;
+        if (Math.Abs(err) > 0.25) _shownPos = est; else _shownPos += err * 0.08;
+        double pos = Math.Clamp(_shownPos, 0, Timeline.Duration);
+        Timeline.Position = pos;
+        if (pos >= Timeline.End)
+        {
+            PausePlayback();
+            SeekTo(Timeline.Start);
+            return;
+        }
+        TimeText.Text = $"{Fmt(pos)} / {Fmt(Timeline.Duration)}";
+        Annotations.Time = pos;
+        Blurs.Time = pos;
+        UpdateZoomPreview(pos);
     }
 
 #if DEBUG

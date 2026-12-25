@@ -117,6 +117,9 @@ public sealed class TrimSlider : Grid
             th.RaiseEvent(new DragDeltaEventArgs((t - from) * Scale / steps, 0) { RoutedEvent = Thumb.DragDeltaEvent });
         th.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
     }
+    internal void TestBeginPlayheadDrag() { _dragging = true; PlayheadDragStarted?.Invoke(); }
+    internal void TestMovePlayhead(double t) => DragTo(X(t));
+    internal void TestEndPlayheadDrag() { _dragging = false; PlayheadDragEnded?.Invoke(); }
     internal void TestDragPlayhead(double t)
     {
         _dragging = true;

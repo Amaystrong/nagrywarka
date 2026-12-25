@@ -310,6 +310,7 @@ public partial class EditorWindow : Window
     private void OnTick()
     {
         if (!_mediaReady) return;
+        if (_playing && _playFrames) return; // 2.0.0: w trakcie odtwarzania znacznik i podgląd co klatkę ekranu (OnPlayFrame)
         var pos = Player.Position.TotalSeconds;
         if (_playing)
         {
@@ -323,7 +324,7 @@ public partial class EditorWindow : Window
         TimeText.Text = $"{Fmt(Timeline.Position)} / {Fmt(Timeline.Duration)}";
         Annotations.Time = Timeline.Position;
         Blurs.Time = Timeline.Position;
-        if (!_zoomRendering) UpdateZoomPreview(Timeline.Position); // w trakcie odtwarzania przejmuje to OnZoomFrame
+        UpdateZoomPreview(Timeline.Position);
     }
 
     private double? _scrubTarget;
@@ -356,6 +357,7 @@ public partial class EditorWindow : Window
         Player.Position = TimeSpan.FromSeconds(Timeline.Position);
         _playing = true;
         PlayButton.Content = ""; // pauza
+        StartPlayFrames();
     }
 
     private void OnScrubFrame(object? sender, EventArgs e)
@@ -390,6 +392,7 @@ public partial class EditorWindow : Window
         if (_mediaReady) Player.Pause();
         _playing = false;
         PlayButton.Content = ""; // odtwórz
+        StopPlayFrames();
     }
 
     private void SetStart_Click(object sender, RoutedEventArgs e) => Timeline.SetStart(Timeline.Position);
@@ -889,6 +892,7 @@ public partial class EditorWindow : Window
     internal void TestDragTrimEnd(double t) => Timeline.TestDragThumb(true, t);
     internal void TestDragTrimStart(double t) => Timeline.TestDragThumb(false, t);
     internal void TestDragPlayhead(double t) => Timeline.TestDragPlayhead(t);
+    internal TrimSlider TestTimeline => Timeline;
     internal Rect TestPlayerScreenRect()
     {
         var a = Player.PointToScreen(new Point(0, 0));
