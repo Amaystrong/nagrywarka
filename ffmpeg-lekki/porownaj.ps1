@@ -236,7 +236,7 @@ if (-not $Szybko) {
       $sw = [Diagnostics.Stopwatch]::StartNew()
       $r = Uruchom (Join-Path $kopie[$k] 'Nagrywarka.exe') (@($t[0], $d) + $(if ($t.Count -gt 1) { @($t[1..($t.Count - 1)]) } else { @() }) + $(if ($t[0] -eq '--test-plynnosc') { @($k) } else { @() })) $(if ($t[0] -eq '--test-porownanie') { 7200 } else { 1800 })
       $txt = Get-ChildItem $d -Filter *.txt -Recurse | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 }
-      $bl = @($txt | Where-Object { $_ -match '\sBŁĄD\s' -and $_ -notmatch 'catbox tryb blad' })
+      $bl = @($txt | Where-Object { $_ -cmatch '\sBŁĄD\s' -and $_ -notmatch 'catbox tryb blad' })
       $wynik[$k] = @{ Kod = $r.Kod; Bledy = $bl; Czas = $sw.Elapsed.TotalSeconds; Linie = $txt }
     }
     $o = $wynik.obecny; $n = $wynik.nowy
