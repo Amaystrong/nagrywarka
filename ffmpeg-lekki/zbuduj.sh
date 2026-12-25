@@ -37,19 +37,22 @@ brak=0
 for n in "${NAMES[@]}"; do
   d=$SRC/$n
   rm -rf "$d"; mkdir -p "$d"
+  got=""; err=""
   if [[ ${KIND[$n]} == git ]]; then
-    git -c advice.detachedHead=false clone --quiet --filter=blob:none "${URL[$n]}" "$d"
-    git -C "$d" checkout --quiet "${VER[$n]}"
-    got=$(git -C "$d" rev-parse HEAD)
-    git -C "$d" archive --format=tar.gz --prefix="$n/" -o "$DL/$n-$got.tar.gz" HEAD   # do artefaktu ze źródłami
+    if git -c advice.detachedHead=false clone --quiet --filter=blob:none "${URL[$n]}" "$d" && git -C "$d" checkout --quiet "${VER[$n]}"; then
+      got=$(git -C "$d" rev-parse HEAD)
+      git -C "$d" archive --format=tar.gz --prefix="$n/" -o "$DL/$n-$got.tar.gz" HEAD   # do artefaktu ze źródłami
+    else err="nie udało się pobrać repozytorium"; fi
   else
     f=$DL/$n-${VER[$n]}.${URL[$n]##*.}
-    curl -fsSL --retry 4 --retry-delay 5 -o "$f" "${URL[$n]}"
-    got=$(sha256sum "$f" | cut -d' ' -f1)
-    tar -xf "$f" -C "$d" --strip-components=1
+    if curl -fsSL --retry 4 --retry-delay 5 -A "Mozilla/5.0 (compatible; ffmpeg-lekki-build)" -o "$f" "${URL[$n]}"; then
+      got=$(sha256sum "$f" | cut -d' ' -f1)
+      tar -xf "$f" -C "$d" --strip-components=1 || err="to nie jest archiwum ($(file -b "$f" | cut -c1-60))"
+    else err="nie udało się pobrać"; fi
   fi
   want=${SUM[$n]}
-  if [[ -z "$want" ]]; then state="BRAK – do zatwierdzenia"; brak=1
+  if [[ -n "$err" ]]; then state="BŁĄD: $err"; brak=1
+  elif [[ -z "$want" ]]; then state="BRAK – do zatwierdzenia"; brak=1
   elif [[ "$want" == "$got" ]]; then state="zgodna"
   else state="NIEZGODNA"; brak=1; fi
   echo "| $n | ${VER[$n]} | ${want:-–} | $got | $state |" >> "$SUMMARY"
