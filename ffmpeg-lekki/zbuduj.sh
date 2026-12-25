@@ -272,6 +272,13 @@ done
   echo "configure:"
   sed -n 's/^#define FFMPEG_CONFIGURATION "\(.*\)"/\1/p' config.h
 } > "$OUT/ffmpeg/ZRODLA-I-LICENCJE.txt"
+# llvm-mingw: statycznie dołączone libc++/libunwind (Apache-2.0 WITH LLVM-exception) i środowisko mingw-w64 z winpthreads
+lic=0
+while IFS= read -r f; do
+  cp "$f" "$OUT/ffmpeg/LICENCJE/llvm-mingw-$(echo "${f#/opt/llvm-mingw/}" | tr '/' '-')"; lic=$((lic+1))
+done < <(find /opt/llvm-mingw -maxdepth 4 \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f | grep -viE 'python|/share/(man|doc)/.*/(.*)\.gz$' | head -20)
+echo "licencje llvm-mingw: $lic"; [[ $lic -gt 0 ]] || echo "::warning::brak plików licencji llvm-mingw"
+echo "  toolchain: llvm-mingw 20261215 UCRT (https://github.com/mstorsjo/llvm-mingw) – libc++, libunwind, mingw-w64 CRT, winpthreads (statycznie)" >> "$OUT/ffmpeg/ZRODLA-I-LICENCJE.txt"
 cp "$HERE/zbuduj.sh" "$HERE/zrodla.txt" "$OUT/ffmpeg/LICENCJE/"
 du -b "$OUT/ffmpeg/"*.{exe,dll} | sort -n | awk '{printf "%8.1f MB  %s\n", $1/1048576, $2}' | tee "$OUT/rozmiary.txt"
 { echo; echo "## Rozmiary"; echo '```'; cat "$OUT/rozmiary.txt"; echo '```'; } >> "$SUMMARY"
