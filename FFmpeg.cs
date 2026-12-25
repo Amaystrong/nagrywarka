@@ -59,6 +59,32 @@ public static class FFmpeg
     public static async Task<RunResult> RunAsync(string exe, IEnumerable<string> args,
         CancellationToken ct = default, Action<string>? onStdoutLine = null)
     {
+        var temp = new List<string>();
+        try { return await RunCoreAsync(exe, LongGraphsToFiles(args, temp), ct, onStdoutLine); }
+        finally { foreach (var f in temp) try { File.Delete(f); } catch { } }
+    }
+
+    /// <summary>
+    /// 1.9.0: bardzo długi graf filtrów (np. tor przybliżenia) przekracza limit wiersza poleceń Windows (32 767 znaków) –
+    /// zapisujemy go do pliku i podajemy jako „-/filter_complex plik” (FFmpeg czyta wartość opcji z pliku).
+    /// </summary>
+    internal static List<string> LongGraphsToFiles(IEnumerable<string> args, List<string> temp)
+    {
+        var list = args.ToList();
+        for (int i = 0; i + 1 < list.Count; i++)
+        {
+            if (list[i] is not ("-vf" or "-filter_complex" or "-af" or "-filter:v") || list[i + 1].Length < 6000) continue;
+            var f = Path.Combine(Path.GetTempPath(), $"nagrywarka_graf_{Guid.NewGuid():N}.txt");
+            File.WriteAllText(f, list[i + 1], new UTF8Encoding(false));
+            temp.Add(f);
+            list[i] = "-/" + list[i].TrimStart('-');
+            list[i + 1] = f;
+        }
+        return list;
+    }
+
+    private static async Task<RunResult> RunCoreAsync(string exe, IEnumerable<string> args, CancellationToken ct, Action<string>? onStdoutLine)
+    {
         using var p = new Process { StartInfo = StartInfo(exe, args), EnableRaisingEvents = true };
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();

@@ -5,7 +5,8 @@ using System.Windows.Media.Imaging;
 
 namespace Nagrywarka;
 
-public enum AnnotationKind { Arrow, Box, Text, Pen }
+/// <summary>Blur (1.9.0) = rozmycie fragmentu obrazu (pikseloza + rozmycie) – prostokąt jak ramka, bez rysowania na PNG.</summary>
+public enum AnnotationKind { Arrow, Box, Text, Pen, Blur }
 
 /// <summary>
 /// Rysunek na nagraniu (strzałka / ramka / tekst). Współrzędne w pikselach WIDEO (niezależne od rozmiaru okna),
@@ -107,6 +108,7 @@ public sealed class Annotation
     {
         var fill = new SolidColorBrush(Color);
 
+        if (Kind == AnnotationKind.Blur) return; // rozmycie rysuje BlurLayer (podgląd) i FFmpeg (konwersja)
         if (Kind == AnnotationKind.Text)
         {
             DrawText(dc, map, scale, videoHeight);
@@ -221,7 +223,7 @@ public sealed class Annotation
             return Points.Count == 1 && (p - Points[0]).Length <= tolerance;
         }
         var r = Bounds(videoHeight);
-        if (Kind == AnnotationKind.Text)
+        if (Kind is AnnotationKind.Text or AnnotationKind.Blur)
         {
             r.Inflate(tolerance * 0.5, tolerance * 0.5);
             return r.Contains(p);

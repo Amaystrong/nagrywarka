@@ -55,13 +55,14 @@ public sealed class AnnotationTrack : FrameworkElement
             var a = Items[i];
             var r = BarRect(i);
             bool sel = a == Selected;
-            var fill = new SolidColorBrush(Color.FromArgb(sel ? (byte)230 : (byte)150, a.Color.R, a.Color.G, a.Color.B));
+            var col = a.Kind == AnnotationKind.Blur ? Color.FromRgb(0x8A, 0x8F, 0xA3) : a.Color;
+            var fill = new SolidColorBrush(Color.FromArgb(sel ? (byte)230 : (byte)150, col.R, col.G, col.B));
             dc.DrawRoundedRectangle(fill, sel ? new Pen(Brushes.White, 1.5) : null, r, 4, 4);
             // uchwyty początku / końca
             var hb = new SolidColorBrush(Color.FromArgb(sel ? (byte)255 : (byte)170, 255, 255, 255));
             dc.DrawRoundedRectangle(hb, null, new Rect(r.Left, r.Top + 2, 3, r.Height - 4), 1, 1);
             dc.DrawRoundedRectangle(hb, null, new Rect(r.Right - 3, r.Top + 2, 3, r.Height - 4), 1, 1);
-            var name = (a.Kind switch { AnnotationKind.Arrow => "Strzałka", AnnotationKind.Box => "Ramka", AnnotationKind.Pen => "Pędzel", _ => "„" + (a.Text.Length > 18 ? a.Text[..18] + "…" : a.Text).Replace("\n", " ") + "”" }) + $"  {a.Start:0.0}–{a.End:0.0} s";
+            var name = (a.Kind switch { AnnotationKind.Arrow => "Strzałka", AnnotationKind.Box => "Ramka", AnnotationKind.Pen => "Pędzel", AnnotationKind.Blur => "Rozmycie", _ => "„" + (a.Text.Length > 18 ? a.Text[..18] + "…" : a.Text).Replace("\n", " ") + "”" }) + $"  {a.Start:0.0}–{a.End:0.0} s";
             var ft = new FormattedText(name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10, label,
                 VisualTreeHelper.GetDpi(this).PixelsPerDip);
             if (ft.Width + 12 < r.Width) dc.DrawText(ft, new Point(r.Left + 6, r.Top + (r.Height - ft.Height) / 2));

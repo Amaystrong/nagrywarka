@@ -22,7 +22,27 @@ public sealed record ConvertRequest(
     /// <summary>1.8.0: głośność osobnych ścieżek (null albo 100 %/100 % = ścieżka 0 bez zmian, jak w 1.7.6).</summary>
     AudioMix? Mix = null,
     /// <summary>Mnożnik progu ostrości z próbki ruchu (1.7.7); null = jeszcze nie zmierzony (konwersja zmierzy sama).</summary>
-    double? ContentFactor = null);
+    double? ContentFactor = null,
+    /// <summary>1.9.0: rozmyte fragmenty (piksele źródła, czasy na osi źródła).</summary>
+    IReadOnlyList<BlurArea>? Blurs = null,
+    /// <summary>1.9.0: płynne przybliżenie (null / puste = wyłączone).</summary>
+    ZoomRequest? Zoom = null);
+
+/// <summary>1.9.0: bloki przybliżenia + rozmiar źródła i jego klatki na sekundę (filtr liczy czas z numeru klatki).</summary>
+public sealed record ZoomRequest(IReadOnlyList<ZoomBlock> Blocks, int SourceWidth, int SourceHeight, double Fps)
+{
+    public bool Active => Blocks.Count > 0;
+}
+
+/// <summary>1.9.0: rozmycie prostokąta w pikselach źródła (przed kadrem) – pikseloza blokami Block, potem rozmycie σ.</summary>
+public sealed record BlurArea(int X, int Y, int W, int H, int Block, double Sigma, double Start, double End)
+{
+    public static BlurArea From(Annotation a, System.Windows.Size video)
+    {
+        var s = BlurSpec.For(a, video);
+        return new BlurArea(s.X, s.Y, s.W, s.H, s.Block, s.Sigma, a.Start, a.End);
+    }
+}
 
 /// <summary>Prostokąt kadru w pikselach źródła.</summary>
 public sealed record CropRect(int X, int Y, int W, int H)
@@ -177,7 +197,7 @@ public static class VideoConverter
     }
 
     /// <summary>Progress bez przechodzenia przez wątek UI (raport z równoległych części trafia od razu do nadrzędnego).</summary>
-    private sealed class SyncProgress<T> : IProgress<T>
+    internal sealed class SyncProgress<T> : IProgress<T>
     {
         private readonly Action<T> _a;
         public SyncProgress(Action<T> a) => _a = a;
@@ -640,6 +660,8 @@ public static class VideoConverter
     /// Wejście (przycięcie) + graf obrazu: rysunki (PNG w układzie źródła, PRZED kadrem – zostają na swoim miejscu),
     /// potem kadr, przyspieszenie i <paramref name="tail"/> (skala / FPS / paleta GIF…). Wspólne dla filmu i animacji.
     /// </summary>
+    private static int BlurSeed() => System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue);
+
     internal static void AddInputAndGraph(List<string> args, ConvertRequest req, string tail, bool mapAudio)
     {
         if (req.TrimStart > 0.001) args.AddRange(new[] { "-ss", FFmpeg.Inv(req.TrimStart, "0.000") });
@@ -647,6 +669,19 @@ public static class VideoConverter
 
         var pre = new List<string>();
         if (req.Crop is { } c) pre.Add(c.Filter);
+        // 1.9.0: płynne przybliżenie – po kadrze (w jego granicach), przed przyspieszeniem i skalowaniem;
+        // rysunki i rozmycia są nałożone wcześniej, więc jadą razem z obrazem
+        if (req.Zoom is { Active: true } z)
+        {
+            var frame = req.Crop is { } cr ? new System.Windows.Rect(cr.X, cr.Y, cr.W, cr.H) : new System.Windows.Rect(0, 0, z.SourceWidth, z.SourceHeight);
+            var path = new ZoomPath(z.Blocks, frame);
+            if (!path.IsEmpty && path.Keys.Any(k => k.T > req.TrimStart && k.T - 0 < req.TrimEnd + 1))
+            {
+                double fps = z.Fps > 1 ? z.Fps : 30;
+                pre.Add($"fps={FFmpeg.Inv(fps, "0.###")}");
+                pre.Add(path.Filter(fps, req.TrimStart));
+            }
+        }
         if (Math.Abs(req.Speed - 1) > 0.001) pre.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
         var chain = string.Join(",", pre.Append(tail).Where(x => x.Length > 0));
 
@@ -671,7 +706,12 @@ public static class VideoConverter
             args.AddRange(new[] { "-t", FFmpeg.Inv(req.TrimEnd - req.TrimStart, "0.000"), "-i", req.Mix!.MicFile! });
         }
         string audioMap = audioGraph != null ? "[aout]" : "0:a:0?";
-        if (overlays.Count == 0)
+        // 1.9.0: rozmycia – na samym początku (pod rysunkami), w układzie źródła, w czasie od nowego początku
+        var blurs = (req.Blurs ?? Array.Empty<BlurArea>())
+            .Select(b => b with { Start = Math.Max(0, b.Start - req.TrimStart), End = b.End - req.TrimStart })
+            .Where(b => b.End > 0 && b.Start < req.TrimEnd - req.TrimStart && b.W >= 2 && b.H >= 2)
+            .ToList();
+        if (overlays.Count == 0 && blurs.Count == 0)
         {
             AddMicInput();
             args.AddRange(new[] { "-map", "0:v:0" });
@@ -685,6 +725,17 @@ public static class VideoConverter
             AddMicInput();
             var fc = new System.Text.StringBuilder();
             string prev = "[0:v]";
+            for (int i = 0; i < blurs.Count; i++)
+            {
+                var b = blurs[i];
+                string en = $"enable='between(t,{FFmpeg.Inv(b.Start, "0.000")},{FFmpeg.Inv(b.End, "0.000")})'";
+                // pikseloza: zmniejszenie (średnia bloku) → szum na średnich (losowy przy każdej konwersji) → powiększenie bez wygładzania → rozmycie
+                int cw = Math.Max(1, (int)Math.Ceiling(b.W / (double)b.Block)), ch = Math.Max(1, (int)Math.Ceiling(b.H / (double)b.Block));
+                fc.Append($"{prev}split[bm{i}][bs{i}];[bs{i}]crop={b.W}:{b.H}:{b.X}:{b.Y},scale={cw}:{ch}:flags=area,noise=c0s=14:c0f=u:all_seed={BlurSeed()}," +
+                          $"scale={b.W}:{b.H}:flags=neighbor,gblur=sigma={FFmpeg.Inv(b.Sigma, "0.##")}[bb{i}];" +
+                          $"[bm{i}][bb{i}]overlay={b.X}:{b.Y}:{en}[bo{i}];");
+                prev = $"[bo{i}]";
+            }
             for (int i = 0; i < overlays.Count; i++)
             {
                 var (_, s, e) = overlays[i];

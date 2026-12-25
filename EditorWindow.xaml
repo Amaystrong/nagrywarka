@@ -59,19 +59,24 @@
                             <TextBlock Text="&#xE7F4;" Style="{StaticResource IconText}" FontSize="40" Foreground="{StaticResource DimTextBrush}"/>
                             <TextBlock x:Name="PreviewPlaceholderText" Text="Podgląd nagrania" Margin="0,10,0,0" Foreground="{StaticResource DimTextBrush}" HorizontalAlignment="Center"/>
                         </StackPanel>
+                        <!-- 1.9.0: obraz + rozmycia + rysunki razem pod transformacją przybliżenia (podgląd = wynik) -->
+                        <Grid x:Name="ZoomHost">
                         <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
                                       ScrubbingEnabled="True" Stretch="Uniform"/>
                         <TextBlock x:Name="PreviewError" Visibility="Collapsed" Foreground="#AAA" TextWrapping="Wrap"
                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"
                                    Text="Podgląd niedostępny w tym systemie, ale przycinanie i konwersja działają normalnie."/>
+                        <local:BlurLayer x:Name="Blurs"/>
                         <local:AnnotationLayer x:Name="Annotations"/>
-                        <local:CropLayer x:Name="Crop"/>
                         <Canvas x:Name="TextEditCanvas">
                             <TextBox x:Name="TextEditor" Visibility="Collapsed" MinWidth="160" AcceptsReturn="False" FontSize="18"
                                      Background="Transparent" Foreground="White" BorderBrush="#99FFFFFF" Padding="0" CaretBrush="White"
                                      PreviewKeyDown="TextEditor_PreviewKeyDown" LostKeyboardFocus="TextEditor_LostFocus"
                                      ToolTip="Enter = gotowe, Shift+Enter = nowa linia, Esc = anuluj"/>
                         </Canvas>
+                        </Grid>
+                        <local:CropLayer x:Name="Crop"/>
+                        <local:ZoomLayer x:Name="ZoomEdit"/>
                     </Grid>
                 </Border>
                 </DockPanel>
@@ -88,6 +93,9 @@
                     <ScrollViewer Height="58" VerticalScrollBarVisibility="Auto" Margin="0,2,0,0">
                         <local:AnnotationTrack x:Name="AnnTrack" ToolTip="Czas widoczności rysunków – przeciągnij końce paska"/>
                     </ScrollViewer>
+                    <!-- 1.9.0: bloki płynnego przybliżenia – ta sama szerokość co oś czasu (czasy w jednej linii) -->
+                    <local:ZoomTrack x:Name="ZoomTrackBar" Visibility="Collapsed" Margin="0,2,0,0"
+                                     ToolTip="Przybliżenia – przeciągnij końce albo środek; zaznacz i ustaw miejsce na podglądzie; Delete usuwa"/>
                 </StackPanel>
 
                 <!-- Odtwarzanie -->
@@ -101,6 +109,14 @@
                     </Button>
                     <TextBlock x:Name="TimeText" Margin="14,0,0,0" FontFamily="Consolas" FontSize="14" Foreground="{StaticResource SubtextBrush}"
                                VerticalAlignment="Center" Text="00:00.0 / 00:00.0"/>
+                    <!-- 1.9.0: płynne przybliżenie (domyślnie wyłączone) -->
+                    <CheckBox x:Name="ZoomBox" Content="Przybliżenie" VerticalAlignment="Center" Margin="22,0,6,0"
+                              Click="ZoomBox_Click" ToolTip="Płynnie przybliża obraz tam, gdzie klikałeś w trakcie nagrywania"/>
+                    <Button x:Name="ZoomAddButton" Style="{StaticResource IconButton}" Click="ZoomAdd_Click"
+                            Visibility="Collapsed" ToolTip="Dodaj przybliżenie w miejscu odtwarzania (Z)">
+                        <TextBlock Text="&#xE710;" Style="{StaticResource IconText}" FontSize="13"/>
+                    </Button>
+                    <TextBlock x:Name="ZoomHint" VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11" Foreground="{StaticResource DimTextBrush}"/>
                     <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
                         <TextBlock x:Name="LengthText" HorizontalAlignment="Right" FontSize="26" FontWeight="SemiBold"
                                    Foreground="{StaticResource AccentLightBrush}" ToolTip="Długość po przycięciu"/>

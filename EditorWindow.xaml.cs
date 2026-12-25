@@ -101,6 +101,7 @@ public partial class EditorWindow : Window
         Player.MediaEnded += (_, _) => { PausePlayback(); SeekTo(Timeline.Start); };
 
         SetupDrawing();
+        SetupZoom();
 
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
@@ -279,6 +280,8 @@ public partial class EditorWindow : Window
             }
             Timeline.Duration = duration;
             AnnTrack.Duration = duration;
+            ZoomTrackBar.Duration = duration;
+            _ = LoadZoomSourceAsync();
             _ = LoadTracksAsync(); // 1.8.0: suwaki głośności, gdy nagranie ma osobne ścieżki
             Log.Write($"edytor: {_recording} czas {duration:0.0}s wideo {_videoW}x{_videoH}; okno {ActualWidth:0}x{ActualHeight:0} stan {WindowState}; DPI {VisualTreeHelper.GetDpi(this).PixelsPerDip:0.##}; podgląd {Annotations.ActualWidth:0}x{Annotations.ActualHeight:0}");
             UpdateRangeText();
@@ -319,6 +322,8 @@ public partial class EditorWindow : Window
         }
         TimeText.Text = $"{Fmt(Timeline.Position)} / {Fmt(Timeline.Duration)}";
         Annotations.Time = Timeline.Position;
+        Blurs.Time = Timeline.Position;
+        if (!_zoomRendering) UpdateZoomPreview(Timeline.Position); // w trakcie odtwarzania przejmuje to OnZoomFrame
     }
 
     private double? _scrubTarget;
@@ -364,6 +369,8 @@ public partial class EditorWindow : Window
     {
         Timeline.Position = t;
         Annotations.Time = Timeline.Position;
+        Blurs.Time = Timeline.Position;
+        UpdateZoomPreview(Timeline.Position);
         if (_mediaReady) Player.Position = TimeSpan.FromSeconds(t);
         TimeText.Text = $"{Fmt(t)} / {Fmt(Timeline.Duration)}";
     }
@@ -391,19 +398,22 @@ public partial class EditorWindow : Window
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox) return;
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { Undo(); e.Handled = true; return; }
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { if (!UndoZoom()) Undo(); e.Handled = true; return; }
         switch (e.Key)
         {
             case Key.C when Keyboard.Modifiers == ModifierKeys.None: SetCropMode(!Crop.Active); e.Handled = true; break;
             case Key.Enter when Crop.Active: SetCropMode(false); e.Handled = true; break;
             case Key.Escape when Crop.Active: SetCropMode(false); e.Handled = true; break;
+            case Key.Delete when ZoomTrackBar.Selected != null && Annotations.Selected == null: DeleteZoomBlock(); e.Handled = true; break;
             case Key.Delete: DeleteSelected(); e.Handled = true; break;
+            case Key.Z when Keyboard.Modifiers == ModifierKeys.None: AddZoomBlockAtPlayhead(); e.Handled = true; break;
             case Key.Escape when Annotations.Tool != null: SetTool(null); e.Handled = true; break;
             case Key.V when Keyboard.Modifiers == ModifierKeys.None: SetTool(null); e.Handled = true; break;
             case Key.A when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Arrow); e.Handled = true; break;
             case Key.R when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Box); e.Handled = true; break;
             case Key.T when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Text); e.Handled = true; break;
             case Key.P when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Pen); e.Handled = true; break;
+            case Key.B when Keyboard.Modifiers == ModifierKeys.None: SetTool(AnnotationKind.Blur); e.Handled = true; break;
             case Key.Space: TogglePlay(); e.Handled = true; break;
             case Key.Enter: if (ConvertButton.IsEnabled && _cts == null) _ = ConvertAsync(); e.Handled = true; break;
             case Key.I: Timeline.SetStart(Timeline.Position); e.Handled = true; break;
@@ -432,6 +442,9 @@ public partial class EditorWindow : Window
     {
         Annotations.Items = _ann;
         AnnTrack.Items = _ann;
+        Blurs.Items = _ann;
+        Blurs.Source = Player;
+        Annotations.BlurMoved += () => { Blurs.VideoSize = Annotations.VideoSize; Blurs.Time = Annotations.Time; Blurs.Refresh(); };
         Annotations.NewTimes = () =>
         {
             // domyślnie 3 s od pozycji odtwarzania, ZAWSZE w przyciętym zakresie: przy końcu filmu początek cofa się,
@@ -464,7 +477,7 @@ public partial class EditorWindow : Window
         BuildDrawToolbar();
     }
 
-    private RegionSelector.BarToggle? _toolText, _bgToggle, _toolPen, _toolCrop;
+    private RegionSelector.BarToggle? _toolText, _bgToggle, _toolPen, _toolCrop, _toolBlur;
     private ComboBox? _fontBox;
 
     private void BuildDrawToolbar()
@@ -486,6 +499,10 @@ public partial class EditorWindow : Window
         DrawToolbar.Children.Add(_toolArrow);
         DrawToolbar.Children.Add(_toolBox);
         DrawToolbar.Children.Add(_toolText);
+        // 1.9.0: rozmycie fragmentu (np. dane, hasła) – prostokąt jak ramka
+        _toolBlur = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
+        _toolBlur.Click += (_, _) => SetTool(AnnotationKind.Blur);
+        DrawToolbar.Children.Add(_toolBlur);
         // kadrowanie: osobny tryb (rysunki zostają na swoim miejscu – kadr obejmuje je tak jak obraz)
         _toolCrop = new RegionSelector.BarToggle { ShowSlash = false, Margin = new Thickness(6, 0, 0, 0) };
         _toolCrop.Click += (_, _) => SetCropMode(!Crop.Active);
@@ -982,6 +999,7 @@ public partial class EditorWindow : Window
         _toolBox?.Set("\uE739", tool == AnnotationKind.Box, "Ramka (R) – przeciągnij na podglądzie");
         _toolText?.Set("\uE8D2", tool == AnnotationKind.Text, "Tekst (T) – kliknij na podglądzie i pisz");
         _toolPen?.Set("", tool == AnnotationKind.Pen, "Pędzel (P) – rysuj odręcznie, przytrzymując lewy przycisk");
+        _toolBlur?.Set("\uED1A", tool == AnnotationKind.Blur, "Rozmyj (B) – przeciągnij prostokąt, np. na dane albo hasło; nie da się ich odczytać");
         if (tool != null) PausePlayback();
     }
     private void SetColor(Color color)
@@ -1004,6 +1022,7 @@ public partial class EditorWindow : Window
 
     private void PushUndo()
     {
+        _lastChangeWasZoom = false;
         _undo.Push(_ann.Select(a => a.Clone()).ToList());
         if (_undo.Count > 100) { var keep = _undo.Take(100).Reverse().ToList(); _undo.Clear(); foreach (var k in keep) _undo.Push(k); }
     }
@@ -1043,12 +1062,17 @@ public partial class EditorWindow : Window
         for (int i = 0; i < _ann.Count; i++)
         {
             var a = _ann[i];
+            if (a.Kind == AnnotationKind.Blur) continue; // rozmycie robi FFmpeg (ExportBlurs)
             var png = Path.Combine(_sessionDir, $"rysunek_{i + 1}.png");
             a.SavePng(png, _videoW, _videoH);
             list.Add(new OverlayImage(png, a.Start, a.End));
         }
         return list;
     }
+
+    /// <summary>1.9.0: rozmyte fragmenty do konwersji (te same bloki i siła co w podglądzie).</summary>
+    private List<BlurArea> ExportBlurs() =>
+        _ann.Where(a => a.Kind == AnnotationKind.Blur).Select(a => BlurArea.From(a, new Size(_videoW, _videoH))).ToList();
 
     // ---------- cel (karty) ----------
 
@@ -1227,7 +1251,7 @@ public partial class EditorWindow : Window
         var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
-            ExportAnnotations(), CurrentCrop(), CurrentMix(), _factorKey == FactorKey() ? _factor : null);
+            ExportAnnotations(), CurrentCrop(), CurrentMix(), _factorKey == FactorKey() ? _factor : null, ExportBlurs(), ExportZoom());
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>

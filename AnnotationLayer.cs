@@ -25,6 +25,8 @@ public sealed class AnnotationLayer : FrameworkElement
     public bool CurrentTextBackground { get; set; }
     public Annotation? Selected { get; private set; }
 
+    /// <summary>1.9.0: po każdym przerysowaniu – podgląd rozmycia jedzie razem z przesuwanym prostokątem.</summary>
+    public event Action? BlurMoved;
     /// <summary>Wywoływane przed każdą zmianą (do „Cofnij”).</summary>
     public event Action? BeforeChange;
     public event Action? Changed;
@@ -109,7 +111,13 @@ public sealed class AnnotationLayer : FrameworkElement
         if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) return;
         foreach (var a in Items)
             if (a != Editing && (a.VisibleAt(_time) || a == Selected && _drag != Drag.None))
+            {
                 a.Draw(dc, ToScreen, Scale, VideoSize.Height);
+                // rozmycie: cienka przerywana obwódka (samo rozmycie jest na warstwie pod spodem)
+                if (a.Kind == AnnotationKind.Blur && a != Selected)
+                    dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)), 1) { DashStyle = DashStyles.Dot }, ScreenRect(a));
+            }
+        BlurMoved?.Invoke();
 
         if (Selected is { } s && (s.VisibleAt(_time) || _drag != Drag.None))
         {
@@ -159,7 +167,7 @@ public sealed class AnnotationLayer : FrameworkElement
 
     private Cursor HandleCursor(int i)
     {
-        if (Selected?.Kind == AnnotationKind.Box) return i is 0 or 2 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+        if (Selected?.Kind is AnnotationKind.Box or AnnotationKind.Blur) return i is 0 or 2 ? Cursors.SizeNWSE : Cursors.SizeNESW;
         if (Selected?.Kind == AnnotationKind.Text) return Cursors.SizeWE;
         if (Selected is { } a)
         {
@@ -176,11 +184,23 @@ public sealed class AnnotationLayer : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        var screen = e.GetPosition(this);
+        if (HandleDown(e.GetPosition(this), e.ClickCount)) e.Handled = true;
+    }
+
+#if DEBUG
+    /// <summary>Do testów: ta sama obsługa myszy co dla prawdziwych zdarzeń (pozycja w pikselach warstwy).</summary>
+    internal void TestDown(Point p, int clicks = 1) => HandleDown(p, clicks);
+    internal void TestMove(Point p) => HandleMove(p);
+    internal void TestUp(Point p) => HandleUp(p);
+#endif
+
+    /// <returns>true = zdarzenie obsłużone.</returns>
+    private bool HandleDown(Point screen, int clickCount)
+    {
+        var e = (ClickCount: clickCount, Handled: false);
         Log.Write($"rysunki: down {screen.X:0},{screen.Y:0} warstwa {ActualWidth:0}x{ActualHeight:0} wideo {VideoSize.Width}x{VideoSize.Height} skala {Scale:0.###} narzędzie {Tool?.ToString() ?? "kursor"} czas {_time:0.00} rysunków {Items.Count} kliknięć {e.ClickCount}");
-        if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) { Log.Write("rysunki: zła skala – pomijam"); return; }
+        if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale)) { Log.Write("rysunki: zła skala – pomijam"); return false; }
         var v = ToVideo(screen);
-        e.Handled = true;
 
         // 1) uchwyt zaznaczonego rysunku – zmiana rozmiaru (przy każdym narzędziu)
         int h = HandleAt(screen);
@@ -189,7 +209,7 @@ public sealed class AnnotationLayer : FrameworkElement
             Log.Write($"rysunki: uchwyt {h}");
             StartDrag(Drag.Handle, v, Selected!);
             _handle = h;
-            return;
+            return true;
         }
 
         // 2) linia / krawędź / tekst istniejącego rysunku – zaznacz i przesuwaj (przy każdym narzędziu);
@@ -204,10 +224,10 @@ public sealed class AnnotationLayer : FrameworkElement
             if (e.ClickCount == 2 && hit.Kind == AnnotationKind.Text)
             {
                 Dispatcher.BeginInvoke(() => TextEditRequested?.Invoke(hit, false), System.Windows.Threading.DispatcherPriority.Input);
-                return;
+                return true;
             }
             StartDrag(Drag.Moving, v, hit);
-            return;
+            return true;
         }
 
         // 3) puste miejsce: narzędzie rysowania tworzy nowy rysunek, kursor odznacza
@@ -215,7 +235,7 @@ public sealed class AnnotationLayer : FrameworkElement
         {
             Log.Write("rysunki: kursor, puste miejsce – odznaczenie");
             Select(null);
-            return;
+            return true;
         }
         Log.Write($"rysunki: nowy {kind} w {v.X:0},{v.Y:0}");
         BeforeChange?.Invoke();
@@ -234,13 +254,14 @@ public sealed class AnnotationLayer : FrameworkElement
             InvalidateVisual();
             // edycję otwieramy po zakończeniu obsługi kliknięcia – inaczej puszczenie przycisku zabiera fokus polu tekstu
             Dispatcher.BeginInvoke(() => TextEditRequested?.Invoke(a, true), System.Windows.Threading.DispatcherPriority.Input);
-            return;
+            return true;
         }
         _drag = Drag.Drawing;
         _downVideo = v;
         Freeze();
         CaptureMouse();
         InvalidateVisual();
+        return true;
     }
 
     private void StartDrag(Drag d, Point v, Annotation a)
@@ -256,7 +277,11 @@ public sealed class AnnotationLayer : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var screen = e.GetPosition(this);
+        HandleMove(e.GetPosition(this));
+    }
+
+    private void HandleMove(Point screen)
+    {
         if (_drag == Drag.None)
         {
             int h = HandleAt(screen);
@@ -322,7 +347,7 @@ public sealed class AnnotationLayer : FrameworkElement
                         sel.TextWidth = right - left - 2 * pad;
                     }
                 }
-                else if (sel.Kind == AnnotationKind.Box)
+                else if (sel.Kind is AnnotationKind.Box or AnnotationKind.Blur)
                 {
                     var r = _orig.Bounds(VideoSize.Height);
                     // przeciwległy róg zostaje na miejscu
@@ -337,6 +362,11 @@ public sealed class AnnotationLayer : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        HandleUp(e.GetPosition(this));
+    }
+
+    private void HandleUp(Point screen)
+    {
         if (_drag == Drag.None) return;
         ReleaseMouseCapture();
         var sel = Selected;
@@ -369,7 +399,7 @@ public sealed class AnnotationLayer : FrameworkElement
             }
             Hint?.Invoke("Wstawiono kształt – przeciągnij go, żeby przesunąć, albo uchwytami zmień rozmiar.");
         }
-        else if (sel?.Kind == AnnotationKind.Box)
+        else if (sel?.Kind is AnnotationKind.Box or AnnotationKind.Blur)
         {
             var r = sel.Bounds(VideoSize.Height); // ramka zawsze jako lewy-górny → prawy-dolny
             sel.P1 = r.TopLeft;

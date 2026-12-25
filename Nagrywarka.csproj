@@ -26,7 +26,7 @@
   <!-- Testy automatyczne (przełączniki test, zrzut; sterowanie myszą i klawiaturą) tylko w kompilacji Debug.
        Instalator i GitHub Actions budują Release – bez tego kodu. -->
   <ItemGroup Condition="'$(Configuration)' != 'Debug'">
-    <Compile Remove="TestReplay.cs;AppTests.cs;TestAudit.cs;TestWindows.cs;TestTrim.cs;TestV170.cs;TestMemory.cs;TestClicks.cs;TestAudio180.cs;TestSound181.cs;TestPerf.cs;TestCompare.cs;TestWindow190.cs" />
+    <Compile Remove="TestReplay.cs;AppTests.cs;TestAudit.cs;TestWindows.cs;TestTrim.cs;TestV170.cs;TestMemory.cs;TestClicks.cs;TestAudio180.cs;TestSound181.cs;TestPerf.cs;TestCompare.cs;TestWindow190.cs;TestEditor190.cs" />
   </ItemGroup>
 
   <!-- WPF wyłącza System.IO z ImplicitUsings (konflikt Path z System.Windows.Shapes) – dodajemy go jawnie. -->
@@ -39,6 +39,7 @@
   <ItemGroup>
     <Resource Include="Assets\nagrywarka.ico" />
     <Resource Include="Assets\icon256.png" />
+    <Resource Include="Shaders\Pixelate.ps" />
     <Resource Include="Assets\discord.png" />
     <Resource Include="Assets\messenger.png" />
     <Resource Include="Assets\Fonts\Montserrat-ExtraBold.ttf" />
