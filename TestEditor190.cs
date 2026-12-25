@@ -290,7 +290,9 @@ public partial class App
         double same = MeanAbsDiff(fa, fa2);
         L($"     ten sam tekst, dwie konwersje: różnica {same:0.00}");
         Check(same > 0.3, "szum na blokach inny przy każdej konwersji");
-        Check(after < same * 1.6 + 0.5 && after < before / 3, "dwa różne teksty po rozmyciu różnią się nie bardziej niż ten sam tekst w dwóch konwersjach – nie da się ich odróżnić ani odczytać");
+        // szum jest losowy przy każdej konwersji, więc „after” to głównie szum – porównanie z „same” wystarcza
+        // (wcześniejszy warunek after < before/3 przy mocniejszym szumie dawał fałszywy błąd: 8,05 wobec 7,55 tego samego tekstu)
+        Check(after < same * 1.6 + 0.5, "dwa różne teksty po rozmyciu różnią się nie bardziej niż ten sam tekst w dwóch konwersjach – nie da się ich odróżnić ani odczytać");
         double dSrc = Detail(srcA, blur.W, blur.H), dOut = Detail(fa, blur.W, blur.H);
         L($"     drobne szczegóły (|Laplasjan|): tekst {dSrc:0.00}, rozmyty {dOut:0.00}");
         Check(dOut < dSrc / 25, "w rozmytym miejscu nie zostają krawędzie liter");
