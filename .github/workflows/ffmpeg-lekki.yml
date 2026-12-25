@@ -1,0 +1,85 @@
+name: Lekki FFmpeg (tylko budowa, bez wydania)
+
+# Buduje okrojony FFmpeg (tylko składniki używane przez Nagrywarkę) i zostawia go jako artefakt przebiegu.
+# Nie tworzy wydania, taga ani commita, nie zmienia instalatora – podmiana FFmpeg w programie to osobna decyzja
+# po przejściu skryptu ffmpeg-lekki/porownaj.ps1.
+#
+# Uruchamianie:
+#  - ręcznie (Actions → „Lekki FFmpeg” → Run workflow) – GitHub pokazuje ten przycisk dopiero, gdy plik jest też na gałęzi main;
+#  - albo wypchnięcie zmian w ffmpeg-lekki/** na gałąź ffmpeg-lekki (tylko ta gałąź).
+# Pierwszy przebieg z pustymi sumami w zrodla.txt nic nie buduje: liczy sumy źródeł, pokazuje je i kończy się błędem.
+on:
+  workflow_dispatch:
+    inputs:
+      tryb:
+        description: 'sumy = tylko policz sumy źródeł; buduj = sprawdź sumy i zbuduj'
+        required: true
+        default: buduj
+        type: choice
+        options: [buduj, sumy]
+  push:
+    branches: [ffmpeg-lekki]
+    paths: ['ffmpeg-lekki/**', '.github/workflows/ffmpeg-lekki.yml']
+
+# tylko odczyt repozytorium; bez sekretów
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-lekki
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # akcje przypięte do commitów (SHA), jak w release.yml
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Narzędzia (mingw-w64, nasm, meson, cmake)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix mingw-w64-tools binutils-mingw-w64-x86-64 \
+            nasm yasm meson ninja-build cmake pkg-config autoconf automake libtool make curl git xz-utils bzip2
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          x86_64-w64-mingw32-gcc --version | head -1
+
+      - name: Budowa
+        env:
+          TRYB: ${{ inputs.tryb || 'buduj' }}
+          WORK: ${{ runner.temp }}/budowa
+          OUT: ${{ runner.temp }}/wynik
+        run: |
+          case "$TRYB" in buduj|sumy) ;; *) echo "zły tryb: $TRYB"; exit 1 ;; esac
+          bash ffmpeg-lekki/zbuduj.sh
+
+      - name: Sumy źródeł (do wpisania w zrodla.txt)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sumy-zrodel
+          path: ${{ runner.temp }}/wynik/sumy-pobrane.txt
+          if-no-files-found: ignore
+
+      - name: Artefakt – lekki FFmpeg
+        if: success() && (inputs.tryb || 'buduj') == 'buduj'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-lekki
+          path: |
+            ${{ runner.temp }}/wynik/ffmpeg
+            ${{ runner.temp }}/wynik/rozmiary.txt
+          retention-days: 30
+
+      - name: Artefakt – źródła (GPL)
+        if: success() && (inputs.tryb || 'buduj') == 'buduj'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zrodla-ffmpeg-lekki
+          path: ${{ runner.temp }}/wynik/zrodla-ffmpeg-lekki.tar
+          retention-days: 30
