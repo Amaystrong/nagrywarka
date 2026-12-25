@@ -44,7 +44,7 @@ public partial class App
         private readonly Dictionary<int, (TimeSpan Start, TimeSpan Last)> _cpu = new();
         private readonly List<double> _gaps = new();
         private double _lastFrame = -1;
-        private double _ramPeak;
+        private double _ramPeak, _ramOwnPeak; private int _ffCount;
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _sampler;
         private readonly Process? _typeperf;
@@ -104,6 +104,7 @@ public partial class App
                         _cpu[p.Id] = _cpu.TryGetValue(p.Id, out var v) ? (v.Start, t) : (TimeSpan.Zero, t); // nowy proces: od zera (start w czasie pomiaru)
                     }
                     ram += p.PrivateMemorySize64 / 1e6;
+                    if (p.Id == Environment.ProcessId) _ramOwnPeak = Math.Max(_ramOwnPeak, p.PrivateMemorySize64 / 1e6);
                 }
                 catch { }
                 finally { p.Dispose(); }
@@ -129,6 +130,7 @@ public partial class App
             _cts.Cancel();
             try { await _sampler; } catch { }
             var row = new PerfRow { Name = name, RamMb = _ramPeak };
+            row.Extra["RAM samego programu"] = $"{_ramOwnPeak:0} MB";
             lock (_cpu) row.CpuPct = _cpu.Values.Sum(v => (v.Last - v.Start).TotalSeconds) / wall * 100;
             List<double> g; lock (_gaps) g = _gaps.ToList();
             if (g.Count > 0)
@@ -298,7 +300,12 @@ public partial class App
         var d = pts.Zip(pts.Skip(1), (a, b) => b - a).ToList();
         row.Extra["klatki"] = $"{pts.Count} w {dur:0.00} s ({pts.Count / Math.Max(0.1, dur):0.0}/s)";
         row.Extra["powtórzone/zgubione (FFmpeg)"] = $"{rec.DupFrames}/{rec.DropFrames}";
-        if (d.Count > 0) row.Extra["odstęp maks"] = $"{d.Max() * 1000:0.0} ms";
+        if (d.Count > 0)
+        {
+            int at = d.IndexOf(d.Max());
+            row.Extra["odstęp maks"] = $"{d.Max() * 1000:0.0} ms (w {pts[at]:0.00} s)";
+            row.Extra["odstępy > 1,5 klatki"] = d.Count(x => x > 1.5 / 60).ToString();
+        }
         // ruch w nagraniu okna: przesuwający się żółty kwadrat (600 px/s) – klatka bez ruchu = zacięcie
         if (region.IsWindow) row.Extra["zacięcia ruchu"] = await StutterAsync(file, dur);
         replay.Dispose();
