@@ -184,7 +184,7 @@ ENC=libx264,libx265,libsvtav1,h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,
 ENC=$ENC,mpeg4,gif,libwebp_anim,libwebp,rawvideo,png,mjpeg,ffv1,aac,libopus,libmp3lame,pcm_s16le,pcm_f32le,flac
 # muxery: wszystkie formaty zapisu programu i testów (rozszerzenia + -f)
 MUX=mp4,mov,ipod,matroska,webm,webp,gif,segment,stream_segment,mpegts,avi,nut,null,wav,mp3,ogg,opus,adts,flac
-MUX=$MUX,image2,image2pipe,rawvideo,f32le,s16le,framemd5,framecrc,md5,crc
+MUX=$MUX,image2,image2pipe,rawvideo,pcm_f32le,pcm_s16le,framemd5,framecrc,md5,crc
 # filtry: z kodu programu i testów + wstawiane automatycznie (obrót z telefonu, formaty)
 FIL=abuffer,abuffersink,acopy,afftdn,aformat,alimiter,aloop,amerge,ametadata,amix,anoisesrc,anull,anullsink,anullsrc,apad,aresample
 FIL=$FIL,arnndn,asetnsamples,asetpts,asplit,astats,atempo,atrim,bandpass,buffer,buffersink,channelsplit,color,concat,copy,crop,ddagrab
@@ -219,7 +219,7 @@ miss=0
 # nowsze FFmpeg trzyma składniki w config_components.h
 chk() { cat config.h config_components.h 2>/dev/null | grep -q "^#define CONFIG_$1 1" || { echo "::error::wyłączony: $1"; miss=1; }; }
 for e in ${ENC//,/ }; do chk "$(echo "${e}_ENCODER" | tr a-z A-Z)"; done
-for m in ${MUX//,/ }; do case $m in f32le|s16le) chk "PCM_$(echo "${m}_MUXER" | tr a-z A-Z)" ;; *) chk "$(echo "${m}_MUXER" | tr a-z A-Z)" ;; esac; done
+for m in ${MUX//,/ }; do chk "$(echo "${m}_MUXER" | tr a-z A-Z)"; done
 for f in ${FIL//,/ }; do case $f in buffer|abuffer|buffersink|abuffersink) ;; *) chk "$(echo "${f}_FILTER" | tr a-z A-Z)" ;; esac; done  # bufory są zawsze wbudowane
 chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
 [[ $miss == 0 ]] || exit 1
