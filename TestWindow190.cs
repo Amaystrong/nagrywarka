@@ -177,6 +177,31 @@ public partial class App
             await Task.Delay(150);
             Check(RegionSelector.TestWindowMode && listBtn.Visibility == Visibility.Visible, "po kliknięciu „Okno”: tryb okna, widać „Lista okien”");
             Check(saved.SequenceEqual(new[] { true }), $"tryb zapamiętany w ustawieniach (wywołań: {string.Join(",", saved)})");
+            // „Lista okien”: okno testowe na liście, zminimalizowane z dopiskiem; wybór z listy przywraca je (bez fokusu) i zaznacza
+            var minimized = new TestTargetWindow(Color.FromRgb(0, 0, 170), "Okno zminimalizowane do listy", 200, 200, 400, 300);
+            minimized.Show(); ToBottom(minimized.Handle);
+            ShowWindow(minimized.Handle, 7); // SW_SHOWMINNOACTIVE
+            await Task.Delay(400);
+            WindowTarget.TestIncludeOwn = true;
+            var menu = RegionSelector.TestWindowList()!;
+            WindowTarget.TestIncludeOwn = false;
+            var items = menu.Items.OfType<MenuItem>().ToList();
+            var headers = items.Select(m => m.Header?.ToString() ?? "").ToList();
+            L($"     „Lista okien”: {items.Count} pozycji (tytuły innych okien nie trafiają do logu)");
+            var targetItem = items.FirstOrDefault(m => m.Header?.ToString()?.StartsWith("Okno do wyboru") == true);
+            var minItem = items.FirstOrDefault(m => m.Header?.ToString()?.StartsWith("Okno zminimalizowane do listy") == true);
+            Check(targetItem != null && minItem != null && minItem.Header.ToString()!.Contains("zminimalizowane") && items.Count <= 25,
+                "na liście: okno testowe i okno zminimalizowane (z dopiskiem); najwyżej 25 pozycji");
+            Check(!headers.Any(x => x.StartsWith("Program Manager")), "bez pulpitu");
+            if (minItem != null)
+            {
+                minItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, minItem));
+                await Task.Delay(800);
+                var picked = RegionSelector.TestPicked;
+                Check(picked?.Handle == minimized.Handle && !picked.Minimized && RegionSelector.TestWindowView()?.BarVisible == true,
+                    $"wybór z listy: okno przywrócone i zaznaczone ({picked?.Label}), pasek „Nagraj”");
+            }
+            minimized.Close();
             // zmyślone położenie okna na zmyślonym monitorze (z prawdziwym uchwytem – wybór bierze potem aktualny rozmiar okna)
             var real = WindowTarget.Refresh(target.Handle)!;
             Native.RECT R(int l, int t, int w, int h) => new() { Left = l, Top = t, Right = l + w, Bottom = t + h };

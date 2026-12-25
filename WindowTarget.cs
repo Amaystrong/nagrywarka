@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Nagrywarka;
@@ -43,7 +43,7 @@ internal sealed record WindowTarget(IntPtr Handle, string Title, string ProcessN
     public static List<WindowTarget> List(bool includeMinimized = false)
     {
         var list = new List<WindowTarget>();
-        int self = Environment.ProcessId;
+        int self = TestIncludeOwn ? -1 : Environment.ProcessId;
         EnumWindows((h, _) =>
         {
             var w = TryGet(h, self, includeMinimized);
@@ -61,6 +61,9 @@ internal sealed record WindowTarget(IntPtr Handle, string Title, string ProcessN
                 return w;
         return null;
     }
+
+    /// <summary>Do testów: okna testowe są w tym samym procesie – pokaż je na liście.</summary>
+    internal static bool TestIncludeOwn;
 
     /// <summary>Aktualne dane okna (null = zamknięte).</summary>
     public static WindowTarget? Refresh(IntPtr h) => Native.IsWindow(h) ? TryGet(h, -1, includeMinimized: true, filter: false) : null;

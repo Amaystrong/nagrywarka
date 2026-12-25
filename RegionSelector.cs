@@ -112,6 +112,8 @@ public static class RegionSelector
         return _hover?.Label ?? "brak";
     }
     internal static void TestPick(WindowTarget w) { _picked = w; RefreshAll(); }
+    internal static ContextMenu? TestWindowList() => _active?.FirstOrDefault()?.TestWindowList();
+    internal static WindowTarget? TestPicked => _picked;
     internal static void TestSnapshot(string path) => _active?.FirstOrDefault()?.TestSnapshot(path);
     internal static void TestConfirm() => _active?.FirstOrDefault(w => w.HoldsPicked)?.TestConfirm();
     internal static (Rect Sel, string Label, bool BarVisible)? TestWindowView() =>
@@ -380,7 +382,9 @@ public static class RegionSelector
 
         private bool _protectedWarning;
 
-        private void ShowWindowList()
+        private void ShowWindowList() => BuildWindowList().IsOpen = true;
+
+        private ContextMenu BuildWindowList()
         {
             var menu = new ContextMenu { PlacementTarget = _listBtn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
             var all = WindowTarget.List(includeMinimized: true);
@@ -399,12 +403,14 @@ public static class RegionSelector
                 };
                 menu.Items.Add(item);
             }
-            menu.IsOpen = true;
+            return menu;
         }
 
 #if DEBUG
         internal (Button, Button, Button) TestModeButtons => (_areaBtn, _windowBtn, _listBtn);
         internal void TestConfirm() => ConfirmWindow();
+        /// <summary>Do testów: menu „Lista okien” bez otwierania (pozycje jak po kliknięciu).</summary>
+        internal ContextMenu TestWindowList() => BuildWindowList();
         internal void TestSnapshot(string path)
         {
             var el = (FrameworkElement)Content;

@@ -39,6 +39,12 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    Klawisze: domyślnie tylko skróty z Ctrl / Alt / Win i klawisze specjalne – zwykłe litery (np. hasła) nie są pokazywane,
    chyba że włączysz „Pokazuj wszystkie klawisze”. Nic nie jest zapisywane na dysku.
    Czerwona ramka i pasek z czasem nie trafiają do nagrania.
+   **Jedno okno** (1.9.0): przycisk **Okno** u góry zaznaczania (albo klawisz W) – najechanie podświetla okno, kliknięcie
+   je wybiera; **Lista okien ▾** wybiera z listy (także zminimalizowane). Nagrywane jest samo okno – także gdy je przesuwasz;
+   okna, które je zasłaniają, nie trafiają do nagrania. Zmiana rozmiaru: obraz zmniejszony w stałym kadrze; zminimalizowane:
+   ostatnia klatka; zamknięte: nagranie kończy się i zostaje zapisane. Efekty kursora / kliknięć / klawiszy są dodawane po
+   zatrzymaniu („Dodaję efekty…”). Nie da się nagrać okien chronionych (np. filmy z DRM) i części gier w trybie pełnoekranowym
+   wyłącznym – wtedy program mówi, co zrobić (tryb okna bez ramki albo zaznaczenie obszaru). Tryb jest zapamiętywany.
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
@@ -49,6 +55,14 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    Każdy rysunek jest widoczny 3 s od miejsca odtwarzania – jego czas zmienisz, przeciągając końce kolorowego paska pod osią.
    Kliknięcie rysunku (narzędzie strzałki-kursora) zaznacza go: przesuwanie, uchwyty do zmiany rozmiaru, Delete usuwa, Ctrl+Z cofa.
    Przy konwersji rysunki są wtapiane w film (uwzględnia przycięcie, prędkość i zmianę rozdzielczości).
+   **Rozmyj** (B, 1.9.0): przeciągnij prostokąt na dane, hasło, twarz… – pikseloza dużymi blokami + rozmycie (każda konwersja
+   z innym losowym szumem), tekstu nie da się odczytać ani odtworzyć. Przesuwanie, rozmiar i czas jak przy ramce; podgląd
+   wygląda jak wynik.
+   **Przybliżenie** (1.9.0, przełącznik obok czasu, domyślnie wyłączony): kamera płynnie najeżdża tam, gdzie klikałeś w trakcie
+   nagrywania (kliknięcia blisko siebie = jeden najazd z płynnym przejazdem), a potem odjeżdża. Bloki pod osią czasu:
+   przeciąganie środka / końców, Delete usuwa, **+** (albo Z) dodaje przybliżenie w miejscu odtwarzania – też dla starych
+   nagrań i plików z dysku. Zaznaczony blok: na podglądzie ramka – przeciągnij ją, kółko myszy zmienia siłę (1,25–4×).
+   Rysunki i rozmycia jadą razem z obrazem.
 7. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
    → Ctrl+V w Discordzie lub Messengerze.
    „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.
