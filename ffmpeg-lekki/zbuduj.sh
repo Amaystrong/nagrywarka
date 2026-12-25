@@ -163,6 +163,8 @@ krok "nagłówki NVENC / AMF"
 amf=$(dirname "$(find "$SRC/amf-headers" -path '*/core/Factory.h' | head -1)")
 mkdir -p "$PREFIX/include/AMF" && cp -r "$(dirname "$amf")"/. "$PREFIX/include/AMF/"
 test -f "$PREFIX/include/AMF/core/Factory.h"
+find "$PREFIX/include/AMF" -maxdepth 2 | head -20
+grep -h "define AMF_VERSION_" "$PREFIX/include/AMF/core/Version.h" || true
 koniec
 
 krok "libvpl (Intel QSV)"
@@ -201,7 +203,8 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
   --extra-libs="-Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic"
   --extra-version=nagrywarka-lekki)
-./configure "${CONF[@]}" || { tail -80 ffbuild/config.log; exit 1; }
+grep -n "amf" configure | grep -iE "check_|require" || true
+./configure "${CONF[@]}" || { grep -n -B2 -A12 -iE "Version.h|AMF/" ffbuild/config.log | tail -60; tail -40 ffbuild/config.log; exit 1; }
 koniec
 
 # Każdy wymagany składnik musi być włączony – inaczej błąd od razu (np. gfxcapture wymaga nowych nagłówków WinRT).
