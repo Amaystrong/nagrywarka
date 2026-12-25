@@ -246,6 +246,8 @@ krok "wynik + zależności DLL"
 mkdir -p "$OUT/ffmpeg/LICENCJE"
 cp "$PREFIX/ff/bin/"{ffmpeg.exe,ffprobe.exe} "$OUT/ffmpeg/"
 cp "$PREFIX/ff/bin/"*.dll "$OUT/ffmpeg/"
+# kopia z nazwami funkcji (do szukania przyczyny awarii) – osobny artefakt, nie trafia do programu
+mkdir -p "$OUT/symbole" && cp "$OUT/ffmpeg/"*.dll "$OUT/symbole/"
 $HOST-strip "$OUT/ffmpeg/"*.exe "$OUT/ffmpeg/"*.dll
 # wolno zależeć tylko od bibliotek systemu Windows i od siebie nawzajem (bez libstdc++/libwinpthread/libgcc obok)
 bad=0
