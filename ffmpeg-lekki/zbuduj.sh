@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lekki FFmpeg dla Nagrywarki: Windows x64, układ jak dotąd (ffmpeg.exe, ffprobe.exe + DLL), tylko używane składniki.
-# Uruchamiany w GitHub Actions na Ubuntu (kompilacja krzyżowa mingw-w64). Opis: ffmpeg-lekki/CZYTAJ.md.
+# Uruchamiany w GitHub Actions na Ubuntu (kompilacja krzyżowa llvm-mingw, UCRT). Opis: ffmpeg-lekki/CZYTAJ.md.
 #
 #   TRYB=sumy   – tylko pobiera źródła i liczy sumy (do wpisania w zrodla.txt), nic nie buduje
 #   TRYB=buduj  – (domyślnie) sprawdza sumy; gdy którejś brakuje albo się nie zgadza – kończy się błędem przed budową
@@ -83,7 +83,7 @@ set(CMAKE_C_COMPILER $HOST-gcc)
 set(CMAKE_CXX_COMPILER $HOST-g++)
 set(CMAKE_RC_COMPILER $HOST-windres)
 set(CMAKE_ASM_NASM_COMPILER nasm)
-set(CMAKE_FIND_ROOT_PATH /usr/$HOST $PREFIX)
+set(CMAKE_FIND_ROOT_PATH /opt/llvm-mingw/$HOST $PREFIX)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -107,10 +107,6 @@ krok() { echo "::group::$1"; }
 koniec() { echo "::endgroup::"; }
 
 # ---------- biblioteki (wszystkie statycznie, wchodzą do DLL FFmpeg) ----------
-krok "nagłówki mingw-w64 (WinRT – potrzebne do gfxcapture; msvcrt jak reszta toolchainu Ubuntu, inaczej AMF się wysypywał)"
-( cd "$SRC/mingw-w64-headers/mingw-w64-headers" && ./configure --host=$HOST --prefix="$PREFIX/mingw" --enable-sdk=all --with-default-msvcrt=msvcrt >/dev/null && make install >/dev/null )
-koniec
-
 krok zlib
 ( cd "$SRC/zlib" && make -f win32/Makefile.gcc PREFIX=$HOST- -j"$JOBS" libz.a \
   && make -f win32/Makefile.gcc install PREFIX=$HOST- SHARED_MODE=0 BINARY_PATH="$PREFIX/bin" INCLUDE_PATH="$PREFIX/include" LIBRARY_PATH="$PREFIX/lib" )
@@ -124,7 +120,7 @@ koniec
 krok "x265 (8 bit – program koduje tylko yuv420p)"
 ( cmake -S "$SRC/x265/source" -B "$WORK/b-x265" "${CM[@]}" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_ASSEMBLY=ON \
   && ninja -C "$WORK/b-x265" install )
-sed -i 's/-lgcc_s//g' "$PREFIX/lib/pkgconfig/x265.pc"
+sed -i 's/-lgcc_s//g; s/-lgcc//g; s/-lstdc++/-lc++/g' "$PREFIX/lib/pkgconfig/x265.pc"
 koniec
 
 krok SVT-AV1
@@ -193,33 +189,9 @@ FIL=$FIL,loop,metadata,mix,noise,normalize,null,nullsink,overlay,pad,palettegen,
 FIL=$FIL,segment,select,sendcmd,setdar,setparams,setpts,setsar,showinfo,signalstats,silencedetect,sine,split,ssim,testsrc2,tpad
 FIL=$FIL,transpose,trim,vflip,volume,volumedetect
 
-krok "FFmpeg: poprawka napisów szerokich (AMF)"
-# FFmpeg na mingw kompiluje z __USE_MINGW_ANSI_STDIO=1, a toolchain Ubuntu jest na msvcrt – wtedy swprintf działa
-# po ISO: %s w L"..." oznacza char*, nie wchar_t*. amfenc.c ma swprintf(L"%s%lld", L"PtsProp", ...) i program padał
-# przy starcie kodera AMD (napis szeroki czytany jak wąski). %ls znaczy wchar_t* w obu trybach – wynik bez zmian.
-( cd "$SRC/ffmpeg"
-  grep -rlE 'L"[^"]*%s' libavcodec libavutil libavfilter libavformat libavdevice > "$WORK/szerokie.txt" || true
-  while read -r f; do
-    perl -pi -e 's/(L"(?:[^"\\]|\\.)*")/my $x=$1; $x=~s{%s}{%ls}g; $x/ge' "$f"
-    echo "poprawiony: $f"
-  done < "$WORK/szerokie.txt"
-  if grep -rnE 'L"[^"]*%s' libavcodec libavutil libavfilter libavformat libavdevice; then echo "::error::zostały napisy L z %s"; exit 1; fi
-  grep -n '%ls%lld' libavcodec/amfenc.c | head -3 )
-koniec
-
 krok "FFmpeg: configure"
-# nowsze nagłówki mingw-w64 (WinRT dla gfxcapture) + libstdc++ z Ubuntu: std::this_thread::sleep_for wymaga ::nanosleep,
-# którego te nagłówki nie deklarują – deklaracja z winpthreads (funkcja jest w statycznym libwinpthread)
-cat > "$PREFIX/include/nanosleep-fix.h" <<'EOT'
-#include <time.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-int __cdecl nanosleep(const struct timespec *request, struct timespec *remain);
-#ifdef __cplusplus
-}
-#endif
-EOT
+# biblioteki C++ (x265, libvpl, harfbuzz) w llvm-mingw łączą się z libc++, nie z libstdc++
+sed -i 's/-lstdc++/-lc++/g; s/-lgcc_s//g' "$PREFIX/lib/pkgconfig/"*.pc
 cd "$SRC/ffmpeg"
 CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HOST- --pkg-config=pkg-config --pkg-config-flags=--static
   --enable-gpl --disable-debug --enable-shared --disable-static --disable-doc --disable-ffplay --disable-autodetect
@@ -231,9 +203,9 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --enable-zlib --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libdav1d --enable-libmp3lame --enable-libopus
   --enable-libwebp --enable-libfreetype --enable-libharfbuzz
   --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-d3d12va --enable-dxva2 --disable-w32threads --enable-pthreads
-  --extra-cflags="-I$PREFIX/include -I$PREFIX/mingw/include" --extra-cxxflags="-I$PREFIX/include -I$PREFIX/mingw/include -include $PREFIX/include/nanosleep-fix.h"
-  --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
-  --extra-libs="-Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic"
+  --extra-cflags="-I$PREFIX/include" --extra-cxxflags="-I$PREFIX/include"
+  --extra-ldflags="-L$PREFIX/lib"
+  --extra-libs="-lc++ -lunwind"
   --extra-version=nagrywarka-lekki)
 grep -n "amf" configure | grep -iE "check_|require" || true
 ./configure "${CONF[@]}" || { grep -n -B2 -A12 -iE "Version.h|AMF/" ffbuild/config.log | tail -60; tail -40 ffbuild/config.log; exit 1; }
@@ -265,14 +237,15 @@ mkdir -p "$OUT/symbole" && cp "$OUT/ffmpeg/"*.dll "$OUT/symbole/"
 $HOST-strip "$OUT/ffmpeg/"*.exe "$OUT/ffmpeg/"*.dll
 # wolno zależeć tylko od bibliotek systemu Windows i od siebie nawzajem (bez libstdc++/libwinpthread/libgcc obok)
 bad=0
+OBJDUMP=$(command -v $HOST-objdump || command -v llvm-objdump)
 for f in "$OUT/ffmpeg/"*.{exe,dll}; do
-  for dep in $($HOST-objdump -p "$f" | awk '/DLL Name:/ {print $3}'); do
+  for dep in $($OBJDUMP -p "$f" | awk '/DLL Name:/ {print $3}'); do
     case "${dep,,}" in
       av*.dll|sw*.dll|postproc*.dll) ;;
       kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|ole32.dll|oleaut32.dll|ws2_32.dll|bcrypt.dll|secur32.dll|crypt32.dll) ;;
       msvcrt.dll|ucrtbase.dll|api-ms-win-*|d3d11.dll|dxgi.dll|d3d9.dll|dxva2.dll|mfplat.dll|psapi.dll|shlwapi.dll|winmm.dll) ;;
       combase.dll|runtimeobject.dll|windowsapp.dll|dwmapi.dll|d3dcompiler_47.dll|version.dll|setupapi.dll|cfgmgr32.dll|ntdll.dll) ;;
-      lib*.dll|zlib*.dll|*pthread*|*stdc++*|*gcc*) echo "::error::$(basename "$f") zależy od $dep (nie ma go w Windows)"; bad=1 ;;
+      lib*.dll|zlib*.dll|*pthread*|*stdc++*|*c++*|*unwind*|*gcc*) echo "::error::$(basename "$f") zależy od $dep (nie ma go w Windows)"; bad=1 ;;
       *) echo "::warning::$(basename "$f") zależy od $dep – sprawdzić, czy jest w każdym Windows 10/11" ;;
     esac
   done

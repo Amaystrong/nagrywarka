@@ -39,17 +39,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Narzędzia (mingw-w64, nasm, meson, cmake)
+      - name: Narzędzia (llvm-mingw UCRT, nasm, meson, cmake)
+        env:
+          LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+          LLVM_MINGW_SHA256: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix mingw-w64-tools binutils-mingw-w64-x86-64 \
             nasm yasm meson ninja-build cmake pkg-config autoconf automake libtool make curl git xz-utils bzip2
-          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
-          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
-          # winpthreads tylko statycznie – bez tego DLL FFmpeg wymagałyby libwinpthread-1.dll, którego nie ma w Windows
-          sudo rm -f /usr/x86_64-w64-mingw32/lib/libwinpthread.dll.a /usr/x86_64-w64-mingw32/lib/libpthread.dll.a
-          x86_64-w64-mingw32-gcc --version | head -1
+          # Jeden spójny zestaw: nagłówki mingw-w64, UCRT, libc++ i winpthreads z tej samej wersji (jak w obecnym buildzie FFmpeg,
+          # który też jest na UCRT). Wcześniej nowsze nagłówki + starsze biblioteki msvcrt z Ubuntu psuły m.in. swprintf (AMF padał).
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz"
+          echo "$LLVM_MINGW_SHA256  /tmp/llvm-mingw.tar.xz" | sha256sum -c -
+          sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt && sudo mv "/opt/$LLVM_MINGW" /opt/llvm-mingw
+          # libc++, libunwind i winpthreads tylko statycznie – bez tego DLL FFmpeg wymagałyby dodatkowych DLL, których nie ma w Windows
+          sudo rm -f /opt/llvm-mingw/x86_64-w64-mingw32/lib/{libc++,libunwind,libwinpthread,libpthread}.dll.a
+          echo /opt/llvm-mingw/bin >> "$GITHUB_PATH"
+          /opt/llvm-mingw/bin/x86_64-w64-mingw32-gcc --version | head -1
 
       - name: Budowa
         env:
