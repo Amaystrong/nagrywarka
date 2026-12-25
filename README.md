@@ -63,6 +63,7 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    przeciąganie środka / końców, Delete usuwa, **+** (albo Z) dodaje przybliżenie w miejscu odtwarzania – też dla starych
    nagrań i plików z dysku. Zaznaczony blok: na podglądzie ramka – przeciągnij ją, kółko myszy zmienia siłę (1,25–4×).
    Rysunki i rozmycia jadą razem z obrazem.
+   Podgląd (2.0.0): znacznik, czas, rysunki, rozmycia i przybliżenie przesuwają się z każdą klatką ekranu, a nie skokami co 40 ms.
 7. **Enter / „Konwertuj i kopiuj”** → po chwili plik jest w schowku (w prawym dolnym rogu pojawi się komunikat „Gotowe”)
    → Ctrl+V w Discordzie lub Messengerze.
    „Zapisz jako…” zapisuje go na dysku; w oknie głównym można włączyć automatyczne zapisywanie kopii.

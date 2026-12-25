@@ -227,7 +227,7 @@ public partial class EditorWindow
         _lastFrameAt = now;
         double raw = Player.Position.TotalSeconds;
         if (raw != _rawPos) { _rawPos = raw; _rawAt = now; }
-        double est = _rawPos + Math.Min(0.2, now - _rawAt); // od ostatniej zmiany pozycji film szedł dalej
+        double est = _rawPos + Math.Min(0.1, now - _rawAt); // od ostatniej zmiany pozycji film szedł dalej
         _shownPos += dt;
         double err = est - _shownPos;
         if (Math.Abs(err) > 0.25) _shownPos = est; else _shownPos += err * 0.08;

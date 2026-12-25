@@ -416,12 +416,14 @@ public partial class App
             probe.Baseline();
             int changes = 0; double last = -1;
             var posSamples = new List<(double Wall, double Pos)>();
+            var vsPlayer = new List<double>();
             var sw3 = Stopwatch.StartNew();
             EventHandler count = (_, _) =>
             {
                 var p = ed.TestPosition;
                 if (p != last) { changes++; last = p; }
                 posSamples.Add((sw3.Elapsed.TotalSeconds, p));
+                if (sw3.Elapsed.TotalSeconds > 0.5) vsPlayer.Add(Math.Abs(p - ed.TestPlayerPosition) * 1000);
             };
             CompositionTarget.Rendering += count;
             ed.TestTogglePlay();
@@ -430,6 +432,7 @@ public partial class App
             CompositionTarget.Rendering -= count;
             var r = await probe.FinishAsync(name);
             r.Extra["znacznik odtwarzania"] = $"{changes / seconds:0} zmian/s";
+            if (vsPlayer.Count > 0) { vsPlayer.Sort(); r.Extra["znacznik od odtwarzacza"] = $"śr. {vsPlayer.Average():0} ms, 99% ≤ {vsPlayer[(int)(vsPlayer.Count * 0.99)]:0} ms"; }
             // równomierność ruchu znacznika: odchyłka od prostej (czas ekranu → pozycja)
             var mv = posSamples.Where(p => p.Pos > from + 0.05).ToList();
             if (mv.Count > 10)
