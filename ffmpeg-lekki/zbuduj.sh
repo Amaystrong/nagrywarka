@@ -233,7 +233,7 @@ chk() { cat config.h config_components.h 2>/dev/null | grep -q "^#define CONFIG_
 for e in ${ENC//,/ }; do chk "$(echo "${e}_ENCODER" | tr a-z A-Z)"; done
 for m in ${MUX//,/ }; do chk "$(echo "${m}_MUXER" | tr a-z A-Z)"; done
 for f in ${FIL//,/ }; do case $f in buffer|abuffer|buffersink|abuffersink) ;; *) chk "$(echo "${f}_FILTER" | tr a-z A-Z)" ;; esac; done  # bufory są zawsze wbudowane
-chk D3D12VA; chk PTHREADS; chk AMF; chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
+chk D3D12VA; chk AMF; grep -q "^#define HAVE_PTHREADS 1" config.h || { echo "::error::brak pthreads"; miss=1; }; chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
 [[ $miss == 0 ]] || exit 1
 koniec
 
