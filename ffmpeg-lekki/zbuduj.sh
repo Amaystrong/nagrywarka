@@ -210,7 +210,8 @@ koniec
 # Każdy wymagany składnik musi być włączony – inaczej błąd od razu (np. gfxcapture wymaga nowych nagłówków WinRT).
 krok "FFmpeg: sprawdzenie składników"
 miss=0
-chk() { grep -q "^#define CONFIG_$1 1" config.h || { echo "::error::wyłączony: $1"; miss=1; }; }
+# nowsze FFmpeg trzyma składniki w config_components.h
+chk() { cat config.h config_components.h 2>/dev/null | grep -q "^#define CONFIG_$1 1" || { echo "::error::wyłączony: $1"; miss=1; }; }
 for e in ${ENC//,/ }; do chk "$(echo "${e}_ENCODER" | tr a-z A-Z)"; done
 for m in ${MUX//,/ }; do chk "$(echo "${m}_MUXER" | tr a-z A-Z)"; done
 for f in ${FIL//,/ }; do chk "$(echo "${f}_FILTER" | tr a-z A-Z)"; done
