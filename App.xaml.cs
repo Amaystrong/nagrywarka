@@ -17,6 +17,8 @@ public partial class App : Application
 
     /// <summary>Tryb testowy (--test-…, --zrzut, --edytor): bez powtórki w tle i bez zmian skrótów.</summary>
     public static bool TestMode { get; private set; }
+    /// <summary>Testy: kopiowanie do schowka tylko zapisywane w logu (schowek użytkownika nietknięty).</summary>
+    public static bool NoClipboard { get; private set; }
     /// <summary>
     /// Testy (tylko Debug): WSZYSTKIE dane programu w osobnym folderze %TEMP%\Nagrywarka-testy – ustawienia, log, pliki
     /// tymczasowe, ostatnie nagrania, powtórka. null = prawdziwe foldery użytkownika (zwykły program).
@@ -32,6 +34,8 @@ public partial class App : Application
         Mark("OnStartup: początek");
         TestMode = e.Args.Any(a => (a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-powtorka", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-wyjscie", StringComparison.OrdinalIgnoreCase))
             || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase));
+        // żaden test nie dotyka schowka użytkownika (2.0.0: --test-klik nadpisywał go plikiem testowym)
+        NoClipboard = e.Args.Any(a => a.StartsWith("--test", StringComparison.OrdinalIgnoreCase));
         // testy bez okien (--test-170) działają obok zainstalowanej Nagrywarki: własny mutex, bez autostartu i bez „pokaż okno”
         SideBySide = e.Args.Any(a => a.Equals("--test-170", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-pamiec", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-wyglad", StringComparison.OrdinalIgnoreCase) || a.Equals("--test-klik", StringComparison.OrdinalIgnoreCase));
         if (e.Args.Any(a => a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) || a.Equals("--zrzut", StringComparison.OrdinalIgnoreCase) || a.Equals("--edytor", StringComparison.OrdinalIgnoreCase)))

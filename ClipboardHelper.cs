@@ -15,6 +15,7 @@ public static class ClipboardHelper
     /// <summary>Kilka plików naraz (np. części podzielonego nagrania) – Ctrl+V wrzuca wszystkie.</summary>
     public static void CopyFiles(IEnumerable<string> paths)
     {
+        if (App.NoClipboard) { Log.Write("test: schowek pominięty (" + string.Join(", ", paths.Select(Path.GetFileName)) + ")"); return; }
         var data = new DataObject();
         var list = new StringCollection();
         foreach (var p in paths) list.Add(p);

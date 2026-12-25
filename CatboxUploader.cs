@@ -156,6 +156,7 @@ public static class CatboxUploader
         var textLinks = string.Join(Environment.NewLine, links);
         for (int attempt = 0; ; attempt++)
         {
+            if (App.NoClipboard) { Log.Write("test: schowek pominięty (linki)"); break; }
             try { Clipboard.SetText(textLinks); break; }
             catch (System.Runtime.InteropServices.COMException) when (attempt < 10) { await Task.Delay(50); }
         }
