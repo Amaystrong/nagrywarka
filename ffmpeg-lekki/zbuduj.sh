@@ -45,7 +45,7 @@ for n in "${NAMES[@]}"; do
     else err="nie udało się pobrać repozytorium"; fi
   else
     f=$DL/$n-${VER[$n]}.${URL[$n]##*.}
-    if curl -fsSL --retry 4 --retry-delay 5 -A "Mozilla/5.0 (compatible; ffmpeg-lekki-build)" -o "$f" "${URL[$n]}"; then
+    if curl -fsSL --retry 4 --retry-delay 5 -o "$f" "${URL[$n]}"; then
       got=$(sha256sum "$f" | cut -d' ' -f1)
       tar -xf "$f" -C "$d" --strip-components=1 || err="to nie jest archiwum ($(file -b "$f" | cut -c1-60))"
     else err="nie udało się pobrać"; fi
