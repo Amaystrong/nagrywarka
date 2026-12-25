@@ -220,6 +220,11 @@ public partial class EditorWindow
     internal void TestSetToolSelect() => SetTool(null);
     internal void TestUndo() { if (!UndoZoom()) Undo(); }
     internal void TestDeleteZoom() => DeleteZoomBlock();
+    internal void TestAddBlur(Rect r, double start, double end)
+    {
+        _ann.Add(new Annotation { Kind = AnnotationKind.Blur, P1 = r.TopLeft, P2 = r.BottomRight, Start = start, End = end });
+        AnnotationsChanged();
+    }
     internal string TestBlurInfo() => $"warstwa {Blurs.ActualWidth:0}×{Blurs.ActualHeight:0}, wideo {Blurs.VideoSize}, czas {Blurs.Time:0.00}, elementów {Blurs.Children.Count}: " +
         string.Join("; ", Blurs.Children.OfType<System.Windows.Controls.Border>().Select(b => $"{System.Windows.Controls.Canvas.GetLeft(b):0},{System.Windows.Controls.Canvas.GetTop(b):0} {b.Width:0}×{b.Height:0} efekt {b.Effect?.GetType().Name}/{(b.Child as UIElement)?.Effect?.GetType().Name}"));
     /// <summary>Obraz filmu w oknie (piksele, względem obszaru klienta) – do przechwycenia podglądu.</summary>

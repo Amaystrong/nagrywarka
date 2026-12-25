@@ -52,6 +52,9 @@ public sealed class ScreenRecorder : IDisposable
     public IReadOnlyList<string> Log => _log;
     private string RawVideo => Path.Combine(_sessionDir, "obraz.mkv");
 
+    /// <summary>Licznik klatek z FFmpeg (-progress): zapisane, powtórzone (dup) i zgubione (drop) – do pomiarów płynności.</summary>
+    internal int Frames, DupFrames, DropFrames;
+
     public ScreenRecorder(CaptureRegion region, AppSettings settings, string sessionDir)
     {
         _region = region;
@@ -230,6 +233,10 @@ public sealed class ScreenRecorder : IDisposable
             // -progress pipe:1 wypisuje m.in. "frame=123"
             if (e.Data != null && e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var n) && n > 0)
                 firstFrame.TrySetResult(true);
+            if (e.Data == null) return;
+            if (e.Data.StartsWith("dup_frames=") && int.TryParse(e.Data.AsSpan(11), out var d)) DupFrames = d;
+            else if (e.Data.StartsWith("drop_frames=") && int.TryParse(e.Data.AsSpan(12), out var dr)) DropFrames = dr;
+            else if (e.Data.StartsWith("frame=") && int.TryParse(e.Data.AsSpan(6), out var fr)) Frames = fr;
         };
         p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.Add(e.Data); };
         p.Exited += (_, _) => firstFrame.TrySetResult(false);

@@ -60,6 +60,8 @@ public sealed class RecordingEffects : IDisposable
 
 #if DEBUG
     /// <summary>Do testów: efekt kliknięcia i podpowiedź klawiszy bez prawdziwej myszy/klawiatury.</summary>
+    /// <summary>Do testów: bez haków i bez śledzenia prawdziwego kursora – tylko zdarzenia testowe (nic nie pojawia się przy kursorze użytkownika).</summary>
+    internal static bool TestSynthetic;
     internal void TestClick(int x, int y) => EffectWindow.Ripple(Color.FromRgb(0x58, 0x8B, 0xFF), x, y, Scale(x, y));
     internal void TestKeys(string text) => _keys?.ShowKeys(text);
     internal void TestMoveHighlight(int x, int y) => MoveHighlight(x, y, wake: true);
@@ -80,12 +82,12 @@ public sealed class RecordingEffects : IDisposable
             // pozycja co klatkę renderowania (bez wygładzania) – z rzeczywistej pozycji kursora, nie z surowych ruchów myszy
             System.Windows.Media.CompositionTarget.Rendering += OnFrame;
         }
-        if (_settings.EffectClicks)
+        if (_settings.EffectClicks && !TestSynthetic)
             _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hmod, 0);
         if (_settings.EffectKeys)
         {
             _keys = new KeyWindow(_region, _settings.KeyPosition);
-            _keyHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, hmod, 0);
+            if (!TestSynthetic) _keyHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, hmod, 0);
         }
     }
 
@@ -125,7 +127,7 @@ public sealed class RecordingEffects : IDisposable
     /// </summary>
     private void OnFrame(object? sender, EventArgs e)
     {
-        if (_disposed || _highlight == null) return;
+        if (_disposed || _highlight == null || TestSynthetic) return;
         var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref ci)) return;
         if ((ci.flags & 1) == 0) // CURSOR_SHOWING nie ustawione = kursor ukryty
