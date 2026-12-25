@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lekki FFmpeg dla Nagrywarki: Windows x64, układ jak dotąd (ffmpeg.exe, ffprobe.exe + DLL), tylko używane składniki.
-# Uruchamiany w GitHub Actions na Ubuntu (kompilacja krzyżowa llvm-mingw, UCRT). Opis: ffmpeg-lekki/CZYTAJ.md.
+# Uruchamiany w GitHub Actions na Ubuntu (kompilacja krzyżowa GCC + mingw-w64 UCRT w obrazie BtbN base-win64). Opis: ffmpeg-lekki/CZYTAJ.md.
 #
 #   TRYB=sumy   – tylko pobiera źródła i liczy sumy (do wpisania w zrodla.txt), nic nie buduje
 #   TRYB=buduj  – (domyślnie) sprawdza sumy; gdy którejś brakuje albo się nie zgadza – kończy się błędem przed budową
@@ -83,7 +83,7 @@ set(CMAKE_C_COMPILER $HOST-gcc)
 set(CMAKE_CXX_COMPILER $HOST-g++)
 set(CMAKE_RC_COMPILER $HOST-windres)
 set(CMAKE_ASM_NASM_COMPILER nasm)
-set(CMAKE_FIND_ROOT_PATH /opt/llvm-mingw/$HOST $PREFIX)
+set(CMAKE_FIND_ROOT_PATH $($HOST-gcc -print-sysroot) $PREFIX)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -120,7 +120,7 @@ koniec
 krok "x265 (8 bit – program koduje tylko yuv420p)"
 ( cmake -S "$SRC/x265/source" -B "$WORK/b-x265" "${CM[@]}" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_ASSEMBLY=ON \
   && ninja -C "$WORK/b-x265" install )
-sed -i 's/-lgcc_s//g; s/-lgcc//g; s/-lstdc++/-lc++/g' "$PREFIX/lib/pkgconfig/x265.pc"
+sed -i 's/-lgcc_s//g' "$PREFIX/lib/pkgconfig/x265.pc"
 koniec
 
 krok SVT-AV1
@@ -193,8 +193,7 @@ FIL=$FIL,segment,select,sendcmd,setdar,setparams,setpts,setsar,showinfo,signalst
 FIL=$FIL,transpose,trim,vflip,volume,volumedetect
 
 krok "FFmpeg: configure"
-# biblioteki C++ (x265, libvpl, harfbuzz) w llvm-mingw łączą się z libc++, nie z libstdc++
-sed -i 's/-lstdc++/-lc++/g; s/-lgcc_s//g' "$PREFIX/lib/pkgconfig/"*.pc
+sed -i 's/-lgcc_s//g' "$PREFIX/lib/pkgconfig/"*.pc
 cd "$SRC/ffmpeg"
 CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HOST- --pkg-config=pkg-config --pkg-config-flags=--static
   --enable-gpl --disable-debug --enable-shared --disable-static --disable-doc --disable-ffplay --disable-autodetect
@@ -207,8 +206,8 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --enable-libwebp --enable-libfreetype --enable-libharfbuzz
   --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-d3d12va --enable-dxva2 --disable-w32threads --enable-pthreads
   --extra-cflags="-I$PREFIX/include" --extra-cxxflags="-I$PREFIX/include"
-  --extra-ldflags="-L$PREFIX/lib"
-  --extra-libs="-lc++ -lunwind"
+  --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
+  --extra-libs="-lstdc++"
   --extra-version=nagrywarka-lekki)
 grep -n "amf" configure | grep -iE "check_|require" || true
 ./configure "${CONF[@]}" || { grep -n -B2 -A12 -iE "Version.h|AMF/" ffbuild/config.log | tail -60; tail -40 ffbuild/config.log; exit 1; }
@@ -272,13 +271,13 @@ done
   echo "configure:"
   sed -n 's/^#define FFMPEG_CONFIGURATION "\(.*\)"/\1/p' config.h
 } > "$OUT/ffmpeg/ZRODLA-I-LICENCJE.txt"
-# llvm-mingw: statycznie dołączone libc++/libunwind (Apache-2.0 WITH LLVM-exception) i środowisko mingw-w64 z winpthreads
+# toolchain: statycznie dołączone libgcc/libstdc++ (GPL z wyjątkiem GCC Runtime Library) i mingw-w64 CRT + winpthreads
 lic=0
 while IFS= read -r f; do
-  cp "$f" "$OUT/ffmpeg/LICENCJE/llvm-mingw-$(echo "${f#/opt/llvm-mingw/}" | tr '/' '-')"; lic=$((lic+1))
-done < <(find /opt/llvm-mingw -maxdepth 4 \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f | grep -viE 'python|/share/(man|doc)/.*/(.*)\.gz$' | head -20)
-echo "licencje llvm-mingw: $lic"; [[ $lic -gt 0 ]] || echo "::warning::brak plików licencji llvm-mingw"
-echo "  toolchain: llvm-mingw 20261215 UCRT (https://github.com/mstorsjo/llvm-mingw) – libc++, libunwind, mingw-w64 CRT, winpthreads (statycznie)" >> "$OUT/ffmpeg/ZRODLA-I-LICENCJE.txt"
+  cp "$f" "$OUT/ffmpeg/LICENCJE/toolchain-$(basename "$(dirname "$f")")-$(basename "$f")"; lic=$((lic+1))
+done < <(find /opt/ct-ng \( -iname 'COPYING*' -o -iname 'LICENSE*' \) -type f 2>/dev/null | grep -iE 'mingw|winpthread|gcc|libstdc|RUNTIME' | head -12)
+echo "licencje toolchainu: $lic"; [[ $lic -gt 0 ]] || echo "::warning::brak plików licencji toolchainu"
+echo "  toolchain: $($HOST-gcc --version | head -1), mingw-w64 UCRT – obraz ghcr.io/btbn/ffmpeg-builds/base-win64 (skrót w .github/workflows/ffmpeg-lekki.yml); libgcc, libstdc++, winpthreads statycznie" >> "$OUT/ffmpeg/ZRODLA-I-LICENCJE.txt"
 cp "$HERE/zbuduj.sh" "$HERE/zrodla.txt" "$OUT/ffmpeg/LICENCJE/"
 du -b "$OUT/ffmpeg/"*.{exe,dll} | sort -n | awk '{printf "%8.1f MB  %s\n", $1/1048576, $2}' | tee "$OUT/rozmiary.txt"
 { echo; echo "## Rozmiary"; echo '```'; cat "$OUT/rozmiary.txt"; echo '```'; } >> "$SUMMARY"
