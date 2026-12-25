@@ -193,6 +193,20 @@ FIL=$FIL,loop,metadata,mix,noise,normalize,null,nullsink,overlay,pad,palettegen,
 FIL=$FIL,segment,select,sendcmd,setdar,setparams,setpts,setsar,showinfo,signalstats,silencedetect,sine,split,ssim,testsrc2,tpad
 FIL=$FIL,transpose,trim,vflip,volume,volumedetect
 
+krok "FFmpeg: poprawka napisów szerokich (AMF)"
+# FFmpeg na mingw kompiluje z __USE_MINGW_ANSI_STDIO=1, a toolchain Ubuntu jest na msvcrt – wtedy swprintf działa
+# po ISO: %s w L"..." oznacza char*, nie wchar_t*. amfenc.c ma swprintf(L"%s%lld", L"PtsProp", ...) i program padał
+# przy starcie kodera AMD (napis szeroki czytany jak wąski). %ls znaczy wchar_t* w obu trybach – wynik bez zmian.
+( cd "$SRC/ffmpeg"
+  grep -rlE 'L"[^"]*%s' libavcodec libavutil libavfilter libavformat libavdevice > "$WORK/szerokie.txt" || true
+  while read -r f; do
+    perl -pi -e 's/(L"(?:[^"\\]|\\.)*")/my $x=$1; $x=~s{%s}{%ls}g; $x/ge' "$f"
+    echo "poprawiony: $f"
+  done < "$WORK/szerokie.txt"
+  if grep -rnE 'L"[^"]*%s' libavcodec libavutil libavfilter libavformat libavdevice; then echo "::error::zostały napisy L z %s"; exit 1; fi
+  grep -n '%ls%lld' libavcodec/amfenc.c | head -3 )
+koniec
+
 krok "FFmpeg: configure"
 # nowsze nagłówki mingw-w64 (WinRT dla gfxcapture) + libstdc++ z Ubuntu: std::this_thread::sleep_for wymaga ::nanosleep,
 # którego te nagłówki nie deklarują – deklaracja z winpthreads (funkcja jest w statycznym libwinpthread)
