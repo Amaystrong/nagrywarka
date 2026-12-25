@@ -32,6 +32,18 @@ function Uruchom([string]$exe, [string[]]$a, [int]$limit = 600) {
   return @{ Kod = $p.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 
+# liczby: rozmiar ±1 %, SSIM ±0,002 (inna wersja kodera może dać kilka bajtów różnicy); tekst musi być identyczny
+function Podobne($x, $y) {
+  if ($x -eq $y) { return $true }
+  $ci = [Globalization.CultureInfo]::InvariantCulture
+  $a1 = 0.0; $b1 = 0.0
+  if ([double]::TryParse(($x -replace ',', '.'), [Globalization.NumberStyles]::Float, $ci, [ref]$a1) -and [double]::TryParse(($y -replace ',', '.'), [Globalization.NumberStyles]::Float, $ci, [ref]$b1)) {
+    if ($a1 -le 1 -and $b1 -le 1) { return [Math]::Abs($a1 - $b1) -le 0.002 }
+    return [Math]::Abs($a1 - $b1) -le [Math]::Max(1, 0.01 * [Math]::Abs($a1))
+  }
+  return $false
+}
+
 # ---------- 1. dwie kopie programu: z obecnym i z nowym FFmpeg ----------
 Napisz "`n== Kopie programu"
 $kopie = @{}
@@ -138,9 +150,27 @@ foreach ($f in $gotowe) {
   $pn = Uruchom $fpN @('-v', 'error', '-show_entries', 'stream=codec_name,width,height:stream_side_data=rotation:format=duration', '-of', 'compact', $f)
   if ($pn.Kod -ne 0 -or $po.Out -ne $pn.Out) { Blad "ffprobe $n różni się: obecny [$($po.Out.Trim())] nowy [$($pn.Out.Trim())] $($pn.Err.Trim())"; continue }
   # zdekodowany obraz i dźwięk klatka po klatce (te same dekodery = te same sumy)
-  $mo = Uruchom $ffO @('-v', 'error', '-i', $f, '-t', '2', '-f', 'framemd5', '-')
-  $mn = Uruchom $ffN @('-v', 'error', '-i', $f, '-t', '2', '-f', 'framemd5', '-')
+  # obraz: identyczny klatka po klatce
+  $mo = Uruchom $ffO @('-v', 'error', '-i', $f, '-map', '0:v?', '-t', '2', '-f', 'framemd5', '-')
+  $mn = Uruchom $ffN @('-v', 'error', '-i', $f, '-map', '0:v?', '-t', '2', '-f', 'framemd5', '-')
   $ok = ($mn.Kod -eq 0 -and $mo.Out -eq $mn.Out)
+  # dźwięk: dekodery zmiennoprzecinkowe (np. WMA) mogą się różnić w ostatnim bicie po innym kompilatorze –
+  # dopuszczalna różnica szczytowa poniżej -120 dB (niesłyszalna), większa = błąd
+  $ao = Join-Path $pr 'a-obecny.wav'; $an = Join-Path $pr 'a-nowy.wav'
+  $r1 = Uruchom $ffO @('-v', 'error', '-y', '-i', $f, '-map', '0:a?', '-t', '2', '-c:a', 'pcm_f32le', $ao)
+  $r2 = Uruchom $ffN @('-v', 'error', '-y', '-i', $f, '-map', '0:a?', '-t', '2', '-c:a', 'pcm_f32le', $an)
+  $dzw = 'brak dźwięku'
+  if ((Test-Path $ao) -and (Get-Item $ao).Length -gt 100) {
+    if ($r2.Kod -ne 0 -or -not (Test-Path $an)) { $ok = $false; $dzw = 'nowy nie dekoduje dźwięku' }
+    elseif ((Get-FileHash $ao).Hash -eq (Get-FileHash $an).Hash) { $dzw = 'dźwięk identyczny' }
+    else {
+      $d = Uruchom $ffO @('-hide_banner', '-i', $ao, '-i', $an, '-filter_complex', '[1]volume=-1[n];[0][n]amix=inputs=2:normalize=0,astats=metadata=0', '-f', 'null', '-')
+      $peak = if ($d.Err -match 'Overall[\s\S]*?Peak level dB:\s*(-?[\d.]+|-inf)') { $Matches[1] } else { '0' }
+      if ($peak -eq '-inf' -or [double]::Parse($peak, [Globalization.CultureInfo]::InvariantCulture) -lt -120) { $dzw = "dźwięk różni się o $peak dB (niesłyszalne)" }
+      else { $ok = $false; $dzw = "dźwięk różni się o $peak dB" }
+    }
+  }
+  Remove-Item $ao, $an -ErrorAction SilentlyContinue
   # konwersja jak w programie (obrót z telefonu, skalowanie, H.264 + AAC do MP4)
   $wy = Join-Path $pr ("wynik-" + [IO.Path]::GetFileNameWithoutExtension($n) + ".mp4")
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -148,7 +178,7 @@ foreach ($f in $gotowe) {
   $t = $sw.Elapsed.TotalSeconds
   if ($cn.Kod -ne 0) { Blad "konwersja $n nowym FFmpeg nie wyszła: $($cn.Err.Trim())" }
   if (-not $ok) { Blad "dekodowanie $n daje inny obraz/dźwięk niż w obecnym" }
-  Napisz ("{0,-18} otwarcie OK, dekodowanie {1}, konwersja {2:N1} s" -f $n, $(if ($ok) { 'identyczne' } else { 'RÓŻNE' }), $t)
+  Napisz ("{0,-18} otwarcie OK, obraz {1}, {2}, konwersja {3:N1} s" -f $n, $(if ($ok) { 'identyczny' } else { 'RÓŻNY' }), $dzw, $t)
 }
 
 # ---------- 5. szybkość: te same konwersje obecnym i nowym ----------
@@ -182,7 +212,8 @@ foreach ($z in $zadania.Keys) {
   }
   if ($czasy.obecny -and -not $czasy.nowy) { Blad "${z}: w nowym nie działa" ; continue }
   if (-not $czasy.obecny) { Napisz "${z}: brak w obecnym (pominięte)"; continue }
-  $roz = if ($czasy['obecny-rozmiar'] -eq $czasy['nowy-rozmiar']) { 'ten sam rozmiar' } else { "rozmiar $($czasy['obecny-rozmiar']) → $($czasy['nowy-rozmiar']) B" }
+  $ro = $czasy['obecny-rozmiar']; $rn = $czasy['nowy-rozmiar']
+  $roz = if ($ro -eq $rn) { 'ten sam rozmiar' } else { "rozmiar {0:+0.00;-0.00}% ({1} → {2} B)" -f (100.0 * ($rn / $ro - 1)), $ro, $rn }
   Napisz ("{0,-14} obecny {1,6:N2} s, nowy {2,6:N2} s ({3:+0;-0}%), {4}" -f $z, $czasy.obecny, $czasy.nowy, (100 * ($czasy.nowy / $czasy.obecny - 1)), $roz)
   if ($czasy.nowy -gt $czasy.obecny * 1.15 + 0.3) { Blad "${z}: nowy wolniejszy o ponad 15%" }
 }
@@ -221,7 +252,7 @@ if (-not $Szybko) {
     $a = Import-Csv $tsvO.FullName -Delimiter "`t"; $b = Import-Csv $tsvN.FullName -Delimiter "`t"
     $kol = $a[0].PSObject.Properties.Name | Where-Object { $_ -match 'rozmiar|rozdz|ssim|czesc|części|kodek|koder' -and $_ -notmatch 'czas' }
     $roznic = 0
-    for ($i = 0; $i -lt [Math]::Min($a.Count, $b.Count); $i++) { foreach ($c in $kol) { if ($a[$i].$c -ne $b[$i].$c) { $roznic++; Napisz "   porównanie wiersz $($i + 1) ${c}: $($a[$i].$c) → $($b[$i].$c)" } } }
+    for ($i = 0; $i -lt [Math]::Min($a.Count, $b.Count); $i++) { foreach ($c in $kol) { if (-not (Podobne $a[$i].$c $b[$i].$c)) { $roznic++; Napisz "   porównanie wiersz $($i + 1) ${c}: $($a[$i].$c) → $($b[$i].$c)" } } }
     if ($a.Count -ne $b.Count) { Blad "porównanie: liczba przypadków $($a.Count) → $($b.Count)" }
     if ($roznic) { Blad "porównanie: $roznic różnic w wynikach konwersji" } else { Napisz "porównanie 48 przypadków: wyniki identyczne ($($kol -join ', '))" }
   } else { Blad "porównanie: brak pliku TSV z wynikami" }

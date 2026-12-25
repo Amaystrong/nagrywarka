@@ -107,8 +107,8 @@ krok() { echo "::group::$1"; }
 koniec() { echo "::endgroup::"; }
 
 # ---------- biblioteki (wszystkie statycznie, wchodzą do DLL FFmpeg) ----------
-krok "nagłówki mingw-w64 (WinRT – potrzebne do gfxcapture)"
-( cd "$SRC/mingw-w64-headers/mingw-w64-headers" && ./configure --host=$HOST --prefix="$PREFIX/mingw" --enable-sdk=all >/dev/null && make install >/dev/null )
+krok "nagłówki mingw-w64 (WinRT – potrzebne do gfxcapture; msvcrt jak reszta toolchainu Ubuntu, inaczej AMF się wysypywał)"
+( cd "$SRC/mingw-w64-headers/mingw-w64-headers" && ./configure --host=$HOST --prefix="$PREFIX/mingw" --enable-sdk=all --with-default-msvcrt=msvcrt >/dev/null && make install >/dev/null )
 koniec
 
 krok zlib
