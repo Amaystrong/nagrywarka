@@ -58,10 +58,15 @@ public sealed class RecordingEffects : IDisposable
         _keyProc = KeyHook;
     }
 
+    /// <summary>Do testów: bez haków i bez śledzenia prawdziwego kursora – tylko zdarzenia testowe (w wersji dla użytkownika zawsze false).</summary>
+#if DEBUG
+    internal static bool TestSynthetic;
+#else
+    private const bool TestSynthetic = false;
+#endif
+
 #if DEBUG
     /// <summary>Do testów: efekt kliknięcia i podpowiedź klawiszy bez prawdziwej myszy/klawiatury.</summary>
-    /// <summary>Do testów: bez haków i bez śledzenia prawdziwego kursora – tylko zdarzenia testowe (nic nie pojawia się przy kursorze użytkownika).</summary>
-    internal static bool TestSynthetic;
     internal void TestClick(int x, int y) => EffectWindow.Ripple(Color.FromRgb(0x58, 0x8B, 0xFF), x, y, Scale(x, y));
     internal void TestKeys(string text) => _keys?.ShowKeys(text);
     internal void TestMoveHighlight(int x, int y) => MoveHighlight(x, y, wake: true);
