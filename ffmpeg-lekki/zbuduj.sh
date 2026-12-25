@@ -170,6 +170,9 @@ grep -h "define AMF_VERSION_" "$PREFIX/include/AMF/core/Version.h" || true
 koniec
 
 krok "libvpl (Intel QSV)"
+# libvpl zastępuje wcscpy_s/wcscat_s makrem dla każdego kompilatora poza MSVC – w UCRT te funkcje są, a makro psuje nagłówki Windows
+sed -i 's/^#if _MSC_VER < 1400$/#if defined(_MSC_VER) \&\& _MSC_VER < 1400/' "$SRC/libvpl/libvpl/src/windows/mfx_dispatcher_defs.h"
+grep -q 'defined(_MSC_VER) && _MSC_VER < 1400' "$SRC/libvpl/libvpl/src/windows/mfx_dispatcher_defs.h" || { echo "::error::poprawka libvpl nie weszła"; exit 1; }
 ( cmake -S "$SRC/libvpl" -B "$WORK/b-vpl" "${CM[@]}" -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DINSTALL_EXAMPLES=OFF \
   && ninja -C "$WORK/b-vpl" install )
 koniec
