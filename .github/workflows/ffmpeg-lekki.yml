@@ -47,6 +47,8 @@ jobs:
             nasm yasm meson ninja-build cmake pkg-config autoconf automake libtool make curl git xz-utils bzip2
           sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
           sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          # winpthreads tylko statycznie – bez tego DLL FFmpeg wymagałyby libwinpthread-1.dll, którego nie ma w Windows
+          sudo rm -f /usr/x86_64-w64-mingw32/lib/libwinpthread.dll.a /usr/x86_64-w64-mingw32/lib/libpthread.dll.a
           x86_64-w64-mingw32-gcc --version | head -1
 
       - name: Budowa
