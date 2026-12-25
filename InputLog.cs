@@ -108,9 +108,12 @@ public sealed class InputLog : IDisposable
     /// <summary>Do testów: okno testowe leży pod innymi oknami – bez sprawdzania, co jest na wierzchu.</summary>
     internal static bool TestNoOcclusionCheck;
 
+    /// <summary>Do testów: prawdziwa mysz i klawiatura (użytkownika przy komputerze) nie trafiają do zapisu – tylko zdarzenia testowe.</summary>
+    internal static bool TestIgnoreRealInput;
+
     private IntPtr MouseHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0 && !_stopped)
+        if (code >= 0 && !_stopped && !TestIgnoreRealInput)
         {
             int msg = wParam.ToInt32();
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
@@ -132,7 +135,7 @@ public sealed class InputLog : IDisposable
 
     private IntPtr KeyHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0 && !_stopped)
+        if (code >= 0 && !_stopped && !TestIgnoreRealInput)
         {
             var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
             int msg = wParam.ToInt32();
@@ -157,7 +160,7 @@ public sealed class InputLog : IDisposable
 
     private void SampleCursor()
     {
-        if (_stopped) return;
+        if (_stopped || TestIgnoreRealInput) return;
         var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref ci)) return;
         double clock = AudioHub.Clock.Elapsed.TotalSeconds;

@@ -114,6 +114,7 @@ public static class RegionSelector
     internal static void TestPick(WindowTarget w) { _picked = w; RefreshAll(); }
     internal static ContextMenu? TestWindowList() => _active?.FirstOrDefault()?.TestWindowList();
     internal static WindowTarget? TestPicked => _picked;
+    internal static void TestClearPick() { _picked = _hover = null; RefreshAll(); }
     internal static void TestSnapshot(string path) => _active?.FirstOrDefault()?.TestSnapshot(path);
     internal static void TestConfirm() => _active?.FirstOrDefault(w => w.HoldsPicked)?.TestConfirm();
     internal static (Rect Sel, string Label, bool BarVisible)? TestWindowView() =>

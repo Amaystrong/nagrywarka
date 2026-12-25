@@ -198,8 +198,9 @@ public partial class App
                 minItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, minItem));
                 await Task.Delay(800);
                 var picked = RegionSelector.TestPicked;
-                Check(picked?.Handle == minimized.Handle && !picked.Minimized && RegionSelector.TestWindowView()?.BarVisible == true,
-                    $"wybór z listy: okno przywrócone i zaznaczone ({picked?.Label}), pasek „Nagraj”");
+                // (pasek „Nagraj” pojawia się na monitorze z oknem – tu okno jest na prawdziwym monitorze, a nakładka na zmyślonym)
+                Check(picked?.Handle == minimized.Handle && !picked.Minimized, $"wybór z listy: okno przywrócone (bez fokusu) i zaznaczone ({picked?.Label})");
+                RegionSelector.TestClearPick();
             }
             minimized.Close();
             // zmyślone położenie okna na zmyślonym monitorze (z prawdziwym uchwytem – wybór bierze potem aktualny rozmiar okna)
@@ -256,6 +257,7 @@ public partial class App
     {
         L("--- efekty i kliknięcia w nagraniu okna ---");
         InputLog.TestNoOcclusionCheck = true;
+        InputLog.TestIgnoreRealInput = true; // ruchy i kliknięcia osoby przy komputerze nie mieszają się z testem
         EffectsBurner.TestKeepFiles = true;
         var target = new TestTargetWindow(Color.FromRgb(0, 170, 0), "Okno z efektami", 100, 100, 816, 539);
         target.Show();
@@ -335,6 +337,7 @@ public partial class App
         finally
         {
             InputLog.TestNoOcclusionCheck = false;
+            InputLog.TestIgnoreRealInput = false;
             target.Close();
         }
     }
