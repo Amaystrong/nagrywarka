@@ -216,7 +216,7 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --enable-encoder=$ENC --enable-muxer=$MUX --enable-filter=$FIL
   --enable-zlib --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libdav1d --enable-libmp3lame --enable-libopus
   --enable-libwebp --enable-libfreetype --enable-libharfbuzz
-  --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-dxva2 --enable-w32threads
+  --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-d3d12va --enable-dxva2 --disable-w32threads --enable-pthreads
   --extra-cflags="-I$PREFIX/include -I$PREFIX/mingw/include" --extra-cxxflags="-I$PREFIX/include -I$PREFIX/mingw/include -include $PREFIX/include/nanosleep-fix.h"
   --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
   --extra-libs="-Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic"
@@ -233,7 +233,7 @@ chk() { cat config.h config_components.h 2>/dev/null | grep -q "^#define CONFIG_
 for e in ${ENC//,/ }; do chk "$(echo "${e}_ENCODER" | tr a-z A-Z)"; done
 for m in ${MUX//,/ }; do chk "$(echo "${m}_MUXER" | tr a-z A-Z)"; done
 for f in ${FIL//,/ }; do case $f in buffer|abuffer|buffersink|abuffersink) ;; *) chk "$(echo "${f}_FILTER" | tr a-z A-Z)" ;; esac; done  # bufory są zawsze wbudowane
-chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
+chk D3D12VA; chk PTHREADS; chk AMF; chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
 [[ $miss == 0 ]] || exit 1
 koniec
 
