@@ -194,6 +194,18 @@ FIL=$FIL,segment,select,sendcmd,setdar,setparams,setpts,setsar,showinfo,signalst
 FIL=$FIL,transpose,trim,vflip,volume,volumedetect
 
 krok "FFmpeg: configure"
+# nowsze nagłówki mingw-w64 (WinRT dla gfxcapture) + libstdc++ z Ubuntu: std::this_thread::sleep_for wymaga ::nanosleep,
+# którego te nagłówki nie deklarują – deklaracja z winpthreads (funkcja jest w statycznym libwinpthread)
+cat > "$PREFIX/include/nanosleep-fix.h" <<'EOT'
+#include <time.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+int __cdecl nanosleep(const struct timespec *request, struct timespec *remain);
+#ifdef __cplusplus
+}
+#endif
+EOT
 cd "$SRC/ffmpeg"
 CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HOST- --pkg-config=pkg-config --pkg-config-flags=--static
   --enable-gpl --disable-debug --enable-shared --disable-static --disable-doc --disable-ffplay --disable-autodetect
@@ -205,11 +217,10 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --enable-zlib --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libdav1d --enable-libmp3lame --enable-libopus
   --enable-libwebp --enable-libfreetype --enable-libharfbuzz
   --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-dxva2 --enable-w32threads
-  --extra-cflags="-I$PREFIX/include -I$PREFIX/mingw/include" --extra-cxxflags="-I$PREFIX/include -I$PREFIX/mingw/include -include pthread_time.h"
+  --extra-cflags="-I$PREFIX/include -I$PREFIX/mingw/include" --extra-cxxflags="-I$PREFIX/include -I$PREFIX/mingw/include -include $PREFIX/include/nanosleep-fix.h"
   --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
   --extra-libs="-Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic"
   --extra-version=nagrywarka-lekki)
-# pthread_time.h w C++: nowsze nagłówki mingw-w64 (WinRT dla gfxcapture) + libstdc++ z Ubuntu nie widzą nanosleep z winpthreads
 grep -n "amf" configure | grep -iE "check_|require" || true
 ./configure "${CONF[@]}" || { grep -n -B2 -A12 -iE "Version.h|AMF/" ffbuild/config.log | tail -60; tail -40 ffbuild/config.log; exit 1; }
 koniec
