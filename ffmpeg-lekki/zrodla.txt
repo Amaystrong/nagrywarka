@@ -18,5 +18,5 @@ opus|tar|https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz|1.5.2|65c1d2
 libwebp|tar|https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz|1.5.0|7d6fab70cf844bf6769077bd5d7a74893f8ffd4dfb42861745750c63c2a5c92c|BSD-3-Clause|COPYING
 freetype|tar|https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz|2.13.3|0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289|FTL lub GPL-2.0 (wybrana GPL-2.0)|LICENSE.TXT
 nv-codec-headers|tar|https://github.com/FFmpeg/nv-codec-headers/releases/download/n13.0.19.0/nv-codec-headers-13.0.19.0.tar.gz|13.0.19.0|13da39edb3a40ed9713ae390ca89faa2f1202c9dda869ef306a8d4383e242bee|MIT|README
-amf-headers|tar|https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.4.36/AMF-headers-v1.4.36.tar.gz|1.4.36|ec07ee21b820a73f5bae224e92fd3c492f52732d4885f0637f48189afdd87564|MIT|LICENSE.txt
+amf-headers|tar|https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz|1.5.3|0f521ad98041f8001147cded4a660127f18b1c27a801a5cd691bda1fa48381be|MIT|LICENSE.txt
 libvpl|tar|https://github.com/intel/libvpl/archive/refs/tags/v2.15.0.tar.gz|2.15.0|7218c3b8206b123204c3827ce0cf7c008d5c693c1f58ab461958d05fe6f847b3|MIT|LICENSE
