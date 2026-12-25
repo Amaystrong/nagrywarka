@@ -158,6 +158,12 @@ krok "FreeType (drawtext – używany w testach)"
     --without-harfbuzz --without-png --without-bzip2 --without-brotli --without-zlib && make -j"$JOBS" && make install )
 koniec
 
+krok "HarfBuzz (drawtext wymaga go od FFmpeg 6.1)"
+( meson setup "$WORK/b-hb" "$SRC/harfbuzz" --cross-file "$WORK/mingw.meson" --prefix="$PREFIX" --libdir=lib --buildtype=release \
+    --default-library=static -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled -Dicu=disabled \
+    -Dgraphite2=disabled -Dtests=disabled -Ddocs=disabled -Dutilities=disabled -Dintrospection=disabled && ninja -C "$WORK/b-hb" install )
+koniec
+
 krok "nagłówki NVENC / AMF"
 ( cd "$SRC/nv-codec-headers" && make PREFIX="$PREFIX" install )
 amf=$(dirname "$(find "$SRC/amf-headers" -path '*/core/Factory.h' | head -1)")
@@ -197,7 +203,7 @@ CONF=(--prefix="$PREFIX/ff" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HO
   --enable-indev=gdigrab,lavfi
   --enable-encoder=$ENC --enable-muxer=$MUX --enable-filter=$FIL
   --enable-zlib --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libdav1d --enable-libmp3lame --enable-libopus
-  --enable-libwebp --enable-libfreetype
+  --enable-libwebp --enable-libfreetype --enable-libharfbuzz
   --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-d3d11va --enable-dxva2 --enable-w32threads
   --extra-cflags="-I$PREFIX/include -I$PREFIX/mingw/include" --extra-cxxflags="-I$PREFIX/include -I$PREFIX/mingw/include"
   --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++"
@@ -213,8 +219,8 @@ miss=0
 # nowsze FFmpeg trzyma składniki w config_components.h
 chk() { cat config.h config_components.h 2>/dev/null | grep -q "^#define CONFIG_$1 1" || { echo "::error::wyłączony: $1"; miss=1; }; }
 for e in ${ENC//,/ }; do chk "$(echo "${e}_ENCODER" | tr a-z A-Z)"; done
-for m in ${MUX//,/ }; do chk "$(echo "${m}_MUXER" | tr a-z A-Z)"; done
-for f in ${FIL//,/ }; do chk "$(echo "${f}_FILTER" | tr a-z A-Z)"; done
+for m in ${MUX//,/ }; do case $m in f32le|s16le) chk "PCM_$(echo "${m}_MUXER" | tr a-z A-Z)" ;; *) chk "$(echo "${m}_MUXER" | tr a-z A-Z)" ;; esac; done
+for f in ${FIL//,/ }; do case $f in buffer|abuffer|buffersink|abuffersink) ;; *) chk "$(echo "${f}_FILTER" | tr a-z A-Z)" ;; esac; done  # bufory są zawsze wbudowane
 chk GDIGRAB_INDEV; chk LAVFI_INDEV; chk LIBDAV1D_DECODER; chk FILE_PROTOCOL; chk CONCAT_DEMUXER
 [[ $miss == 0 ]] || exit 1
 koniec
