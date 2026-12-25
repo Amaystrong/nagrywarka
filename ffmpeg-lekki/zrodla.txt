@@ -10,8 +10,8 @@ ffmpeg|git|https://git.ffmpeg.org/ffmpeg.git|7deb6639f90c4adaa43084c0cd268bb7ab7
 mingw-w64-headers|tar|https://downloads.sourceforge.net/project/mingw-w64/mingw-w64/mingw-w64-release/mingw-w64-v13.0.0.tar.bz2|13.0.0|5afe822af5c4edbf67daaf45eec61d538f49eef6b19524de64897c6b95828caf|ZPL-2.1 / domena publiczna (tylko nagłówki)|COPYING
 zlib|tar|https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz|1.3.1|9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23|Zlib|LICENSE
 x264|git|https://code.videolan.org/videolan/x264.git|b35605ace3ddf7c1a5d67a2eb553f034aef41d55|b35605ace3ddf7c1a5d67a2eb553f034aef41d55|GPL-2.0-or-later|COPYING
-x265|tar|https://bitbucket.org/multicoreware/x265_git/downloads/x265_4.2.tar.gz|4.2||GPL-2.0-or-later|COPYING
-svtav1|tar|https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.gz|4.3.0||BSD-3-Clause-Clear (+ AOM patent licence)|LICENSE.md
+x265|tar|https://bitbucket.org/multicoreware/x265_git/downloads/x265_4.2.tar.gz|4.2|40b1ea0453e0309f0eba934e0ddf533f8f6295966679e8894e8f1c1c8d5e1210|GPL-2.0-or-later|COPYING
+svtav1|tar|https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.gz|4.3.0|95ce8fc2381ba707e65ac8b9b2e165915bfbe9cd4d2f7b0f58d64ce31bd98f6d|BSD-3-Clause-Clear (+ AOM patent licence)|LICENSE.md
 dav1d|tar|https://code.videolan.org/videolan/dav1d/-/archive/1.5.1/dav1d-1.5.1.tar.gz|1.5.1|fa635e2bdb25147b1384007c83e15de44c589582bb3b9a53fc1579cb9d74b695|BSD-2-Clause|COPYING
 lame|tar|https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz|3.100|ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e|LGPL-2.0-or-later|COPYING
 opus|tar|https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz|1.5.2|65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1|BSD-3-Clause|COPYING
