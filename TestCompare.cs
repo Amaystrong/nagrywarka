@@ -34,7 +34,7 @@ public partial class App
         {
             "-hide_banner", "-nostats", "-i", output, "-ss", FFmpeg.Inv(srcStart, "0.000"), "-t", FFmpeg.Inv(len, "0.000"), "-i", source,
             "-lavfi", $"[0:v]setpts=PTS-STARTPTS,scale=1280:720:flags=bicubic,format=yuv420p[a];[1:v]setpts=PTS-STARTPTS,fps={FFmpeg.Inv(fps)},scale=1280:720:flags=bicubic,format=yuv420p[b];[a][b]ssim=shortest=1",
-            "-f", "null", "-",
+            "-c:v", "rawvideo", "-f", "null", "-", // 2.0.1: lżejszy FFmpeg nie ma wrapped_avframe
         });
         var line = r.StdErr.Split('\n').LastOrDefault(l => l.Contains("SSIM") && l.Contains("All:"));
         if (line == null) return (double.NaN, double.NaN);

@@ -390,7 +390,10 @@ public static class RegionSelector
             var menu = new ContextMenu { PlacementTarget = _listBtn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
             var all = WindowTarget.List(includeMinimized: true);
             if (all.Count == 0) menu.Items.Add(new MenuItem { Header = "Brak okien do nagrania", IsEnabled = false });
-            foreach (var w in all.Take(25))
+            // 2.0.1: było 25 – przy wielu otwartych oknach zminimalizowane (na końcu kolejności) w ogóle nie trafiały na listę;
+            // menu samo się przewija, więc pokazujemy do 60, a resztę zliczamy
+            const int MaxItems = 60;
+            foreach (var w in all.Take(MaxItems))
             {
                 var label = w.Label + (w.ProcessName.Length > 0 && !w.Label.Contains(w.ProcessName, StringComparison.OrdinalIgnoreCase) ? $"  ({w.ProcessName})" : "")
                     + (w.Minimized ? "  – zminimalizowane" : "");
@@ -404,6 +407,7 @@ public static class RegionSelector
                 };
                 menu.Items.Add(item);
             }
+            if (all.Count > MaxItems) menu.Items.Add(new MenuItem { Header = $"… i jeszcze {all.Count - MaxItems} (zamknij lub zminimalizuj zbędne okna)", IsEnabled = false });
             return menu;
         }
 

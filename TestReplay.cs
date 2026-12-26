@@ -130,7 +130,7 @@ public partial class App
             var yFile = Path.Combine(dir, "jasnosc.txt").Replace('\\', '/');
             var aFile = Path.Combine(dir, "glosnosc.txt").Replace('\\', '/');
             await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-v", "error", "-i", file,
-                "-vf", $"crop=40:40:{cx - 20}:{cy - 20},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file='{yFile.Replace(":", "\\:")}'", "-an", "-f", "null", "-" });
+                "-vf", $"crop=40:40:{cx - 20}:{cy - 20},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file='{yFile.Replace(":", "\\:")}'", "-an", "-c:v", "rawvideo", "-f", "null", "-" });
             await FFmpeg.RunAsync(FFmpeg.FfmpegPath!, new[] { "-y", "-v", "error", "-i", file, "-vn",
                 "-af", $"aresample=48000,bandpass=f=1000:width_type=h:w=60,bandpass=f=1000:width_type=h:w=60,asetnsamples=n=240:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file='{aFile.Replace(":", "\\:")}'", "-f", "null", "-" });
             var flashes = Onsets(yFile, "lavfi.signalstats.YAVG", v => v > 128);

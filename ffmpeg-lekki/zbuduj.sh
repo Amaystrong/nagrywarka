@@ -180,7 +180,7 @@ koniec
 # ---------- FFmpeg ----------
 # kodery: tylko te, których używa program i testy
 ENC=libx264,libx265,libsvtav1,h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf,h264_qsv,hevc_qsv,av1_qsv
-ENC=$ENC,mpeg4,gif,libwebp_anim,libwebp,rawvideo,png,mjpeg,ffv1,aac,libopus,libmp3lame,pcm_s16le,pcm_f32le,flac
+ENC=$ENC,mpeg4,gif,libwebp_anim,libwebp,rawvideo,wrapped_avframe,png,mjpeg,ffv1,aac,libopus,libmp3lame,pcm_s16le,pcm_f32le,flac
 # muxery: wszystkie formaty zapisu programu i testów (rozszerzenia + -f)
 MUX=mp4,mov,ipod,matroska,webm,webp,gif,segment,stream_segment,mpegts,avi,nut,null,wav,mp3,ogg,opus,adts,flac
 MUX=$MUX,image2,image2pipe,rawvideo,pcm_f32le,pcm_s16le,framemd5,framecrc,md5,crc

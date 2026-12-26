@@ -225,7 +225,8 @@ if (-not $Szybko) {
   Uruchom $ffO @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=60:d=30', '-f', 'lavfi', '-i', 'sine=f=300:d=30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-g', '120', '-pix_fmt', 'yuv420p', '-c:a', 'aac', $syn) | Out-Null
   $testy = @(
     @('--test-edytor190'), @('--test-okno190'), @('--test-rysunki', $syn), @('--test-klik', $syn), @('--test-przycinanie', $syn),
-    @('--test-170', $syn), @('--test-powtorka'), @('--test-dzwiek181'), @('--test-porownanie'), @('--test-plynnosc')
+    @('--test-170', $syn), @('--test-powtorka'), @('--test-dzwiek181'), @('--test-plynnosc')
+    # --test-porownanie potrzebuje folderu ze źródłami (spokojny/gra/mieszany_600.mp4) – uruchamiany osobno, wynik w porownanie.csv
   )
   foreach ($t in $testy) {
     $wynik = @{}

@@ -190,8 +190,8 @@ public partial class App
             L($"     „Lista okien”: {items.Count} pozycji (tytuły innych okien nie trafiają do logu)");
             var targetItem = items.FirstOrDefault(m => m.Header?.ToString()?.StartsWith("Okno do wyboru") == true);
             var minItem = items.FirstOrDefault(m => m.Header?.ToString()?.StartsWith("Okno zminimalizowane do listy") == true);
-            Check(targetItem != null && minItem != null && minItem.Header.ToString()!.Contains("zminimalizowane") && items.Count <= 25,
-                "na liście: okno testowe i okno zminimalizowane (z dopiskiem); najwyżej 25 pozycji");
+            Check(targetItem != null && minItem != null && minItem.Header.ToString()!.Contains("zminimalizowane") && items.Count <= 61,
+                "na liście: okno testowe i okno zminimalizowane (z dopiskiem); najwyżej 60 pozycji (+ licznik reszty)");
             Check(!headers.Any(x => x.StartsWith("Program Manager")), "bez pulpitu");
             if (minItem != null)
             {
