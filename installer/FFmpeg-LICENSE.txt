@@ -13,6 +13,8 @@ x264, x265, SVT-AV1, dav1d, LAME, Opus, libwebp, FreeType, HarfBuzz, libvpl, zli
 
 FFmpeg w tej kompilacji jest objęty licencją GNU General Public License w wersji 2 lub nowszej (GPL-2.0-or-later)
   https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Kompilator: GCC 16.2 (mingw-w64, UCRT) – ten sam zestaw narzędzi co BtbN; libgcc i libstdc++ dołączone statycznie
+na zasadach wyjątku GCC Runtime Library Exception, mingw-w64 i winpthreads – licencje w ffmpeg\LICENCJE.
 Teksty licencji wszystkich składników: ffmpeg\LICENCJE
 Dokładne źródła (adresy, wersje, sumy SHA-256) i ustawienia kompilacji: ffmpeg\ZRODLA-I-LICENCJE.txt
 Przepis kompilacji (skrypt i lista źródeł): ffmpeg\LICENCJE\zbuduj.sh, ffmpeg\LICENCJE\zrodla.txt
