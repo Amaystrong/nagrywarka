@@ -486,6 +486,7 @@ public partial class MainWindow : Window
         InputLog? input = null;
         string? session = null;
         bool hidNotifications = false;
+        AudioPanel? audioPanel = null;
         try
         {
             if (wasVisible)
@@ -533,6 +534,13 @@ public partial class MainWindow : Window
             _stopTcs = new TaskCompletionSource<bool>();
             _toolbar.StopRequested += k => _stopTcs?.TrySetResult(k);
             _toolbar.ShowRecording(() => recorder.Elapsed);
+            // 2.2.0: wskaźniki dźwięku i „bez odsłuchu” (gdy dźwięk komputera to jedna aplikacja)
+            try
+            {
+                audioPanel = new AudioPanel(recorder.AudioSources, !rec.RecordSystemAudio, _replay?.Running == true && _settings.RecordSystemAudio);
+                _toolbar.AttachAudio(audioPanel);
+            }
+            catch (Exception ex) { Log.Write("wskaźniki dźwięku: " + ex.Message); }
             // 1.9.0: nagrywane okno zamknięte → koniec nagrania, plik zostaje
             bool windowClosed = false;
             recorder.CaptureEnded += () => Dispatcher.BeginInvoke(() => { windowClosed = true; _stopTcs?.TrySetResult(true); });
@@ -553,6 +561,8 @@ public partial class MainWindow : Window
 
             var keep = await _stopTcs.Task;
             _stopTcs = null;
+            audioPanel?.Dispose(); // głośność aplikacji wraca od razu po Stop
+            audioPanel = null;
             effects?.Dispose();
             effects = null;
             input?.Stop();
@@ -602,6 +612,7 @@ public partial class MainWindow : Window
         {
             if (hidNotifications) { NotificationGuard.Current?.End(); Log.Write("powiadomienia: " + NotificationGuard.Current?.LastAction); }
             _stopTcs = null;
+            audioPanel?.Dispose();
             effects?.Dispose(); // haki zawsze zdjęte – także przy błędzie
             input?.Dispose();
             CloseOverlays(ref border);

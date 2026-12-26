@@ -72,6 +72,7 @@ Filename: "{app}\Nagrywarka.exe"; Description: "Uruchom Nagrywarkę"; Flags: now
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM Nagrywarka.exe /F /T"; Flags: runhidden; RunOnceId: "ZamknijNagrywarke"
 ; 2.1.0: odinstalowanie w trakcie nagrania (program zamknięty siłą) – przywróć powiadomienia Windows, zanim zniknie program
+; 2.2.0: ten sam przełącznik przywraca też głośność aplikacji ściszonej przez „bez odsłuchu”
 Filename: "{app}\Nagrywarka.exe"; Parameters: "--przywroc-powiadomienia"; Flags: runhidden waituntilterminated; RunOnceId: "PrzywrocPowiadomienia"
 
 [Code]
@@ -84,7 +85,9 @@ begin
   Sleep(500);
   // 2.1.0: aktualizacja w trakcie nagrania – stara kopia (2.1.0+) przywraca powiadomienia Windows, zanim zostanie podmieniona.
   // Znacznik zapisuje tylko 2.1.0 i nowsze, więc starsza wersja nie dostanie nieznanego przełącznika.
-  if FileExists(ExpandConstant('{userappdata}\Nagrywarka\powiadomienia-przywroc.json')) and FileExists(ExpandConstant('{app}\Nagrywarka.exe')) then
+  // 2.2.0: to samo dla głośności aplikacji po „bez odsłuchu” (znacznik glosnosc-przywroc.json, tylko 2.2.0+)
+  if (FileExists(ExpandConstant('{userappdata}\Nagrywarka\powiadomienia-przywroc.json')) or FileExists(ExpandConstant('{userappdata}\Nagrywarka\glosnosc-przywroc.json')))
+     and FileExists(ExpandConstant('{app}\Nagrywarka.exe')) then
     Exec(ExpandConstant('{app}\Nagrywarka.exe'), '--przywroc-powiadomienia', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
@@ -93,4 +96,6 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Nagrywarka');
+  if CurUninstallStep = usPostUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\RunOnce', 'NagrywarkaGlosnosc');
 end;

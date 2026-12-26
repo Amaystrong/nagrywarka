@@ -82,7 +82,8 @@ public sealed class RecordingToolbar : Window
     private readonly TextBlock _status;
     private readonly Button _stopBtn, _cancelBtn;
     private readonly Ellipse _dot;
-    private readonly TextBlock _hint;
+    private readonly TextBlock _hint, _note;
+    private AudioPanel? _audio;
     private WindowOcclusion.State _windowState = WindowOcclusion.State.Visible;
     private int _windowTicks;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
@@ -123,6 +124,8 @@ public sealed class RecordingToolbar : Window
         // 2.1.1: nagrywanie okna – krótka wskazówka, gdy okno jest całkiem zasłonięte albo zminimalizowane
         _hint = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x6E)), FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
             MaxWidth = 380, Margin = new Thickness(6, 6, 6, 0), Visibility = Visibility.Collapsed };
+        _note = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xC4, 0xFF)), FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 380, Margin = new Thickness(6, 6, 6, 0), Visibility = Visibility.Collapsed };
         _panel = new StackPanel { Orientation = Orientation.Horizontal };
         _panel.Children.Add(_dot);
         _panel.Children.Add(_status);
@@ -136,7 +139,7 @@ public sealed class RecordingToolbar : Window
             Padding = new Thickness(6),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
             BorderThickness = new Thickness(1),
-            Child = new StackPanel { Children = { _panel, _hint } },
+            Child = new StackPanel { Children = { _panel, _hint, _note } },
         };
 
         // Pasek nie bierze fokusu ani klawiszy (Esc ma trafić do gry, np. żeby zamknąć jej menu przed startem);
@@ -264,11 +267,29 @@ public sealed class RecordingToolbar : Window
     public void ShowSaving(string text = "Zapisywanie nagrania…")
     {
         _timer.Stop();
+        if (_audio != null) _audio.Visibility = Visibility.Collapsed;
+        _note.Visibility = Visibility.Collapsed;
         _stopBtn.Visibility = Visibility.Collapsed;
         _cancelBtn.Visibility = Visibility.Collapsed;
         _dot.Visibility = Visibility.Collapsed;
         _status.Text = text;
     }
+
+    /// <summary>2.2.0: wskaźniki dźwięku i „bez odsłuchu” – między czasem a Stop.</summary>
+    public void AttachAudio(AudioPanel p)
+    {
+        _audio = p;
+        _panel.Children.Insert(_panel.Children.IndexOf(_stopBtn), p);
+        p.Note += t =>
+        {
+            _note.Text = t ?? "";
+            _note.Visibility = t == null ? Visibility.Collapsed : Visibility.Visible;
+            Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
+        };
+        Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
+    }
+
+    internal string? NoteText => _note.Visibility == Visibility.Visible ? _note.Text : null;
 
     /// <summary>Wskazówka pod czasem (null = schowana).</summary>
     public void SetHint(string? text)
@@ -297,6 +318,7 @@ public sealed class RecordingToolbar : Window
     private void UpdateTime()
     {
         CheckWindow();
+        _audio?.Update();
         if (_elapsed == null) return;
         var t = _elapsed();
         _status.Text = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"mm\:ss");

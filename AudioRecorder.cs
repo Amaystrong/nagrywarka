@@ -21,6 +21,12 @@ public sealed class AudioRecorder : IDisposable
     public string Name { get; }
     /// <summary>Rodzaj ścieżki w nagraniu (AudioTracks.System / Mic).</summary>
     public string Kind { get; private init; } = AudioTracks.System;
+    /// <summary>2.2.0: aplikacja, z której jest dźwięk (null = cały komputer / mikrofon).</summary>
+    public string? App { get; private init; }
+    /// <summary>2.2.0: wzmocnienie po ściszeniu aplikacji („bez odsłuchu”).</summary>
+    public SafeGain Gain { get; } = new();
+    /// <summary>2.2.0: poziom do paska – z próbek zapisywanych do pliku.</summary>
+    public AudioMeter Meter { get; } = new();
 
     private AudioRecorder(IWaveIn capture, string path, string name)
     {
@@ -28,12 +34,29 @@ public sealed class AudioRecorder : IDisposable
         FilePath = path;
         Name = name;
         _writer = new WaveFileWriter(path, capture.WaveFormat);
+        // aplikacja zamknięta / przerwane przechwytywanie → „nie nagrywa”; znowu gra → w porządku
+        if (capture is ProcessLoopbackCapture plc)
+            plc.Status += m => Meter.Fail(m.Contains("nagrywam") ? null : m.Contains("zamknięty") || m.Contains("nie działa") ? "aplikacja zamknięta" : m.Contains("przerwane") ? "przerwane" : null);
+        var wf = capture.WaveFormat;
+        bool isFloat = wf.Encoding == WaveFormatEncoding.IeeeFloat ||
+            (wf is WaveFormatExtensible ext && ext.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
+        bool is16 = !isFloat && wf.BitsPerSample == 16;
         _capture.DataAvailable += (_, e) =>
         {
-            lock (_lock) _writer?.Write(e.Buffer, 0, e.BytesRecorded);
+            int n = e.BytesRecorded;
+            if (isFloat && wf.BitsPerSample == 32)
+            {
+                var f = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, n - n % 4));
+                if (!Gain.Idle) Gain.Process(f, wf.Channels, wf.SampleRate);
+                Meter.Feed(AudioMeter.Peak(f));
+            }
+            else if (is16) Meter.Feed(AudioMeter.Peak(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, n - n % 2))));
+            else Meter.Feed(1);
+            lock (_lock) { _writer?.Write(e.Buffer, 0, n); _bytes += n; }
         };
-        _capture.RecordingStopped += (_, _) =>
+        _capture.RecordingStopped += (_, a) =>
         {
+            if (a.Exception != null) Meter.Fail("błąd: " + a.Exception.Message.Split('\n')[0]);
             lock (_lock)
             {
                 _writer?.Dispose();
@@ -72,7 +95,7 @@ public sealed class AudioRecorder : IDisposable
         }
         var cap = new ProcessLoopbackCapture(app);
         if (log != null) cap.Status += log;
-        return new AudioRecorder(cap, path, $"dźwięk aplikacji {app}");
+        return new AudioRecorder(cap, path, $"dźwięk aplikacji {app}") { App = app };
     }
 
     public static AudioRecorder Microphone(string path)
@@ -83,7 +106,7 @@ public sealed class AudioRecorder : IDisposable
     }
 
     /// <summary>Tylko testy: nagrywanie ze sztucznego źródła.</summary>
-    internal static AudioRecorder FromCapture(IWaveIn capture, string path, string name, string kind) => new(capture, path, name) { Kind = kind };
+    internal static AudioRecorder FromCapture(IWaveIn capture, string path, string name, string kind, string? app = null) => new(capture, path, name) { Kind = kind, App = app };
 
     public void Start()
     {
@@ -102,6 +125,11 @@ public sealed class AudioRecorder : IDisposable
         }
         try { _silence?.Stop(); } catch { }
     }
+
+    private long _bytes;
+    internal string DebugFormat => $"{_capture.WaveFormat.Encoding} {_capture.WaveFormat.BitsPerSample} bit {_capture.WaveFormat.Channels} kan.";
+    /// <summary>Ile sekund już zapisano (w trakcie nagrywania).</summary>
+    public double DurationSecondsLive() { lock (_lock) return (double)_bytes / _capture.WaveFormat.AverageBytesPerSecond; }
 
     /// <summary>Długość zapisanego pliku WAV w sekundach (0, gdy pusty lub nie istnieje).</summary>
     public double DurationSeconds()

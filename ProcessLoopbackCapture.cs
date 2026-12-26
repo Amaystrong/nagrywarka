@@ -285,7 +285,7 @@ public static class AppAudio
         try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch { return false; }
     }
 
-    private static int RootOf(int pid, Dictionary<int, (int Parent, string Exe)> tree)
+    internal static int RootOf(int pid, Dictionary<int, (int Parent, string Exe)> tree)
     {
         int cur = pid;
         for (int guard = 0; guard < 64 && tree.TryGetValue(cur, out var me); guard++)
@@ -308,7 +308,7 @@ public static class AppAudio
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W e);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
 
-    private static Dictionary<int, (int Parent, string Exe)> Snapshot()
+    internal static Dictionary<int, (int Parent, string Exe)> Snapshot()
     {
         var d = new Dictionary<int, (int, string)>();
         IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);

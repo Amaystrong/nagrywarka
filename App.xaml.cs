@@ -39,6 +39,9 @@ public partial class App : Application
                 Log.Write("powiadomienia (--przywroc-powiadomienia): " + g.RecoverIfNeeded());
             }
             catch (Exception ex) { Log.Write("powiadomienia: przywracanie nie wyszło – " + ex.Message); }
+            // 2.2.0: to samo dla głośności aplikacji („bez odsłuchu”) – RunOnce przy logowaniu, deinstalator
+            try { Log.Write("bez odsłuchu (--przywroc-powiadomienia): " + AppSilencer.Recover(AppSilencer.DefaultMarkerPath)); }
+            catch (Exception ex) { Log.Write("bez odsłuchu: przywracanie nie wyszło – " + ex.Message); }
             Shutdown();
             return;
         }
@@ -104,7 +107,15 @@ public partial class App : Application
             if (rec != "brak znacznika") Log.Write("powiadomienia: " + rec);
         }
         catch (Exception ex) { Log.Write("powiadomienia: " + ex.Message); }
-        SessionEnding += (_, _) => NotificationGuard.Current?.End(); // wylogowanie / zamknięcie Windows w trakcie nagrania
+        SessionEnding += (_, _) => { NotificationGuard.Current?.End(); AppSilencer.StopAll(); }; // wylogowanie / zamknięcie Windows w trakcie nagrania
+        // 2.2.0: głośność aplikacji po „bez odsłuchu”, które nie skończyło się normalnie (awaria, brak prądu)
+        try
+        {
+            var vr = AppSilencer.Recover(AppSilencer.DefaultMarkerPath);
+            if (vr != "brak znacznika") Log.Write("bez odsłuchu: " + vr);
+            AppSilencer.StartWatcher(AppSilencer.DefaultMarkerPath, m => Log.Write("bez odsłuchu: " + m));
+        }
+        catch (Exception ex) { Log.Write("bez odsłuchu: " + ex.Message); }
 
         DispatcherUnhandledException += OnUnhandled;
         FFmpeg.Locate();
@@ -243,6 +254,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { NotificationGuard.Current?.End(); } catch { }
+        try { AppSilencer.StopAll(); } catch { }
         _tray?.Dispose();
         _tray = null;
         _showEvent?.Dispose();

@@ -53,6 +53,14 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    dorysowywany po zatrzymaniu tylko tam, gdzie był nad widoczną częścią okna („Dodaję kursor…”), a klawisze – tylko wpisywane
    w tym oknie. Przeglądarki (np. Firefox, Chrome) i część programów przestają się rysować, gdy ich okno jest całkiem zasłonięte –
    obraz wtedy stoi; pasek nagrywania o tym mówi („zostaw na wierzchu choć skrawek okna”).
+   2.2.0: na pasku nagrywania (także samego dźwięku) przy każdym źródle mały wskaźnik poziomu: gra / szara „cisza” (zwykła cisza,
+   bez alarmu) / czerwone „nie nagrywa” (aplikacja zamknięta, urządzenie odłączone, błąd) / przekreślony głośnik (dźwięk wyłączony).
+   Przycisk ze słuchawkami – „Nagrywaj bez odsłuchu”: gdy dźwięk to jedna aplikacja (nagrywanie okna albo aplikacja wybrana
+   w „Skąd”), jej głośność w Windows spada do 0,01 % (−80 dB, praktycznie niesłyszalne), a nagranie jest wzmacniane z powrotem –
+   bez straty jakości. Po wyłączeniu / Stop głośność wraca dokładnie do poprzedniej; po awarii albo braku prądu przywraca ją
+   start programu (albo chwilę po tym, jak aplikacja znowu zagra). Gdy sam zmienisz głośność lub wyciszenie tej aplikacji,
+   zostaje Twój wybór i odsłuch wraca. Przy „Cały komputer” niedostępne (ściszyłoby też grę). Powtórka w tym czasie
+   tej aplikacji nie słyszy. Przełączenie daje w nagraniu krótką przerwę (ok. 0,3 s przy włączeniu, 0,05 s przy wyłączeniu).
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.

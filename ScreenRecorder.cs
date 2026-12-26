@@ -48,6 +48,8 @@ public sealed class ScreenRecorder : IDisposable
     private readonly Stopwatch _clock = new();
 
     public string SessionDir => _sessionDir;
+    /// <summary>2.2.0: nagrywane źródła dźwięku (wskaźniki na pasku, „bez odsłuchu”).</summary>
+    public IReadOnlyList<AudioRecorder> AudioSources => _audio;
     public TimeSpan Elapsed => _clock.Elapsed;
     public IReadOnlyList<string> Log => _log;
     private string RawVideo => Path.Combine(_sessionDir, "obraz.mkv");

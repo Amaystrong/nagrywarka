@@ -19,6 +19,9 @@ public sealed class SoundBar : Window
     private readonly TextBlock _time;
     private readonly Ellipse _dot;
     private readonly Button _stopBtn, _cancelBtn;
+    private readonly StackPanel _panel;
+    private readonly TextBlock _note;
+    private AudioPanel? _audio;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly Func<TimeSpan> _elapsed;
     private readonly MonitorInfo _monitor;
@@ -56,7 +59,9 @@ public sealed class SoundBar : Window
         _stopBtn.Click += (_, _) => StopRequested?.Invoke(true);
         _cancelBtn.Click += (_, _) => StopRequested?.Invoke(false);
 
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "Nagrywanie dźwięku: " + source };
+        var panel = _panel = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "Nagrywanie dźwięku: " + source };
+        _note = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xC4, 0xFF)), FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 380, Margin = new Thickness(6, 6, 6, 0), Visibility = Visibility.Collapsed };
         panel.Children.Add(_dot);
         panel.Children.Add(icon);
         panel.Children.Add(_time);
@@ -69,7 +74,7 @@ public sealed class SoundBar : Window
             Padding = new Thickness(6),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x2B, 0x33)),
             BorderThickness = new Thickness(1),
-            Child = panel,
+            Child = new StackPanel { Children = { panel, _note } },
         };
 
         SourceInitialized += (_, _) =>
@@ -103,9 +108,22 @@ public sealed class SoundBar : Window
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
+    /// <summary>2.2.0: wskaźniki dźwięku i „bez odsłuchu” – przed Stop.</summary>
+    public void AttachAudio(AudioPanel p)
+    {
+        _audio = p;
+        _panel.Children.Insert(_panel.Children.IndexOf(_stopBtn), p);
+        p.Note += t => { _note.Text = t ?? ""; _note.Visibility = t == null ? Visibility.Collapsed : Visibility.Visible; };
+    }
+
+    internal string? NoteText => _note.Visibility == Visibility.Visible ? _note.Text : null;
+    internal AudioPanel? TestAudio => _audio;
+
     public void ShowSaving()
     {
         _timer.Stop();
+        if (_audio != null) _audio.Visibility = Visibility.Collapsed;
+        _note.Visibility = Visibility.Collapsed;
         _stopBtn.Visibility = Visibility.Collapsed;
         _cancelBtn.Visibility = Visibility.Collapsed;
         _dot.Visibility = Visibility.Collapsed;
@@ -114,6 +132,7 @@ public sealed class SoundBar : Window
 
     private void UpdateTime()
     {
+        _audio?.Update();
         var t = _elapsed();
         _time.Text = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"mm\:ss");
         _dot.Opacity = t.Milliseconds < 500 ? 1 : 0.35;

@@ -185,6 +185,7 @@ public partial class MainWindow
         var recorders = new List<AudioRecorder>();
         string? session = null;
         bool hidNotifications = false;
+        AudioPanel? soundPanel = null;
         try
         {
             // 2.1.0: dźwięk powiadomień też by się nagrał – ukryte na czas nagrania, jak przy obrazie
@@ -226,10 +227,14 @@ public partial class MainWindow
             _soundStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _soundBar = new SoundBar(() => clock.Elapsed, source);
             _soundBar.StopRequested += k => _soundStop?.TrySetResult(k);
+            try { soundPanel = new AudioPanel(recorders, !system, _replay?.Running == true && _settings.RecordSystemAudio); _soundBar.AttachAudio(soundPanel); }
+            catch (Exception ex) { Log.Write("wskaźniki dźwięku: " + ex.Message); }
             _soundBar.Show();
             if (errors.Count > 0) Toast.Show(null, false, "Nagrywam bez części źródeł", errors[0]);
 
             bool keep = await _soundStop.Task;
+            soundPanel?.Dispose();
+            soundPanel = null;
             _soundBar.ShowSaving();
             foreach (var r in recorders) await r.StopAsync();
             if (!keep) { Log.Write("nagranie dźwięku: odrzucone"); return; }
@@ -251,6 +256,7 @@ public partial class MainWindow
         finally
         {
             if (hidNotifications) { NotificationGuard.Current?.End(); Log.Write("powiadomienia: " + NotificationGuard.Current?.LastAction); }
+            soundPanel?.Dispose();
             foreach (var r in recorders) r.Dispose();
             TempFiles.DeleteSession(session);
             _soundBar?.Close();
