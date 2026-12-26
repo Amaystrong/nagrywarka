@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 
 namespace Nagrywarka;
@@ -35,7 +36,7 @@ public sealed class BlurLayer : Canvas
     private double Scale => Math.Min(ActualWidth / VideoSize.Width, ActualHeight / VideoSize.Height);
     private Vector Offset => new((ActualWidth - VideoSize.Width * Scale) / 2, (ActualHeight - VideoSize.Height * Scale) / 2);
 
-    private readonly Dictionary<Annotation, (Border Box, Border Blur, Rectangle Fill, VisualBrush Brush)> _views = new();
+    private readonly Dictionary<Annotation, (Border Box, Border Blur, Rectangle Fill, VisualBrush Brush, Rectangle Under)> _views = new();
 
     public void Refresh()
     {
@@ -53,12 +54,16 @@ public sealed class BlurLayer : Canvas
                 var brush = new VisualBrush(Source) { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
                 var fill = new Rectangle { Fill = brush, Effect = new PixelateEffect() };
                 // rozmycie liczone na większym fragmencie (z marginesem) i przycięte do prostokąta – inaczej brzegi rozmycia
-                // byłyby półprzezroczyste i spod spodu prześwitywałby ostry obraz
+                // byłyby półprzezroczyste i spod spodu prześwitywałby ostry obraz. 2.1.2: margines nie bierze już obrazu spoza
+                // prostokąta (poza filmem był przezroczysty – przy brzegu filmu prześwitywał tekst), tylko powiela brzegowe bloki;
+                // pod spodem nieprzezroczysta pikseloza bez rozmycia
                 var blur = new Border { Child = fill };
-                var canvas = new Canvas();
+                var under = new Rectangle { Fill = brush, Effect = new PixelateEffect() };
+                var canvas = new Canvas { Background = Brushes.Black };
+                canvas.Children.Add(under);
                 canvas.Children.Add(blur);
                 var box = new Border { ClipToBounds = true, Child = canvas };
-                v = (box, blur, fill, brush);
+                v = (box, blur, fill, brush, under);
                 _views[a] = v;
                 Children.Add(box);
             }
@@ -66,7 +71,7 @@ public sealed class BlurLayer : Canvas
         }
     }
 
-    private void Place(Annotation a, (Border Box, Border Blur, Rectangle Fill, VisualBrush Brush) v)
+    private void Place(Annotation a, (Border Box, Border Blur, Rectangle Fill, VisualBrush Brush, Rectangle Under) v)
     {
         var spec = BlurSpec.For(a, VideoSize);
         double s = Scale;
@@ -84,8 +89,15 @@ public sealed class BlurLayer : Canvas
         var big = new Rect(r.X - kx * bw, r.Y - ky * bh, r.Width + 2 * kx * bw, r.Height + 2 * ky * bh);
         SetLeft(v.Blur, -kx * bw); SetTop(v.Blur, -ky * bh);
         v.Fill.Width = big.Width; v.Fill.Height = big.Height;
-        v.Brush.Viewbox = big;
-        ((PixelateEffect)v.Fill.Effect).Cells = new Point(cw + 2 * kx, ch + 2 * ky);
+        // pędzel pokazuje dokładnie prostokąt (rozciągnięty na cały element), margines dorabia shader
+        v.Brush.Viewbox = r;
+        var pe = (PixelateEffect)v.Fill.Effect;
+        pe.Cells = new Point(cw + 2 * kx, ch + 2 * ky);
+        pe.Inner = new Point4D(kx, ky, cw, ch);
+        v.Under.Width = r.Width; v.Under.Height = r.Height;
+        var pu = (PixelateEffect)v.Under.Effect;
+        pu.Cells = new Point(cw, ch);
+        pu.Inner = new Point4D(0, 0, cw, ch);
         // rozmycie: BlurEffect.Radius ≈ 3 σ (w pikselach ekranu)
         if (v.Blur.Effect is not BlurEffect be || Math.Abs(be.Radius - radius) > 0.01)
             v.Blur.Effect = new BlurEffect { Radius = radius, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality };
@@ -100,16 +112,21 @@ public sealed class PixelateEffect : ShaderEffect
     public static readonly DependencyProperty InputProperty = RegisterPixelShaderSamplerProperty("Input", typeof(PixelateEffect), 0);
     public static readonly DependencyProperty CellsProperty = DependencyProperty.Register("Cells", typeof(Point), typeof(PixelateEffect),
         new UIPropertyMetadata(new Point(8, 2), PixelShaderConstantCallback(0)));
+    public static readonly DependencyProperty InnerProperty = DependencyProperty.Register("Inner", typeof(Point4D), typeof(PixelateEffect),
+        new UIPropertyMetadata(new Point4D(0, 0, 8, 2), PixelShaderConstantCallback(1)));
 
     public PixelateEffect()
     {
         PixelShader = Shader;
         UpdateShaderValue(InputProperty);
         UpdateShaderValue(CellsProperty);
+        UpdateShaderValue(InnerProperty);
     }
 
     public Brush Input { get => (Brush)GetValue(InputProperty); set => SetValue(InputProperty, value); }
     public Point Cells { get => (Point)GetValue(CellsProperty); set => SetValue(CellsProperty, value); }
+    /// <summary>Margines w blokach (X, Y) i liczba bloków samego prostokąta (Z, W).</summary>
+    public Point4D Inner { get => (Point4D)GetValue(InnerProperty); set => SetValue(InnerProperty, value); }
 }
 
 /// <summary>Parametry rozmycia wspólne dla podglądu i konwersji (piksele wideo źródła).</summary>

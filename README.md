@@ -73,6 +73,8 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    wygląda jak wynik.
    2.1.1: w niskich prostokątach (poniżej 32 px) nie ma już zielonych kresek (błąd rozmycia w FFmpeg), a cienkie paski mają bloki
    liczone od dłuższego boku – tekstu pod nimi nie da się odczytać.
+   2.1.2: podgląd rozmycia w edytorze zakrywa prostokąt do samej krawędzi także przy brzegu filmu (wcześniej brzeg był
+   półprzezroczysty i prześwitywał tekst; plik po konwersji był zakryty poprawnie).
    **Przybliżenie** (1.9.0, przełącznik obok czasu, domyślnie wyłączony): kamera płynnie najeżdża tam, gdzie klikałeś w trakcie
    nagrywania (kliknięcia blisko siebie = jeden najazd z płynnym przejazdem), a potem odjeżdża. Bloki pod osią czasu:
    przeciąganie środka / końców, Delete usuwa, **+** (albo Z) dodaje przybliżenie w miejscu odtwarzania – też dla starych
