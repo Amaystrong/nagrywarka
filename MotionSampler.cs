@@ -41,7 +41,7 @@ public static class MotionSampler
     /// <summary>Mnożnik progu ostrości dla tego klipu albo null (za krótki / błąd / anulowano).</summary>
     public static async Task<double?> FactorAsync(ConvertRequest req, CancellationToken ct)
     {
-        double len = req.TrimEnd - req.TrimStart;
+        double len = req.Length; // 2.1.0: bez wyciętych fragmentów
         if (len < MinSeconds) return null;
         try
         {
@@ -55,8 +55,8 @@ public static class MotionSampler
             foreach (var pos in Positions)
             {
                 ct.ThrowIfCancellationRequested();
-                double start = req.TrimStart + (len - SampleSeconds) * pos;
-                var part = req with { TrimStart = start, TrimEnd = start + SampleSeconds * req.Speed };
+                double at = (len - SampleSeconds) * pos;
+                var part = req with { TrimStart = req.KeptToSource(at), TrimEnd = req.KeptToSource(at + SampleSeconds * req.Speed) };
                 var outFile = Path.Combine(dir, Guid.NewGuid().ToString("N")[..8] + ".mp4");
                 var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostats" };
                 VideoConverter.AddInputAndGraph(args, part, $"scale=trunc(iw/2)*2:trunc(ih/2)*2,fps={FFmpeg.Inv(fps)}", false);

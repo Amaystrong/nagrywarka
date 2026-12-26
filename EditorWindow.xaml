@@ -107,6 +107,11 @@
                     <Button Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="SetEnd_Click" ToolTip="Koniec tutaj (O)">
                         <TextBlock Text="⇥]" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold"/>
                     </Button>
+                    <!-- 2.1.0: wycinanie fragmentu ze środka -->
+                    <Button x:Name="CutButton" Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="Cut_Click"
+                            ToolTip="Wytnij fragment ze środka (X): kliknij na początku fragmentu, potem tam, gdzie film ma grać dalej. Wycięte kawałki są na osi czerwone – ↺ przywraca, Ctrl+Z cofa.">
+                        <TextBlock Text="✂" FontFamily="Segoe UI Symbol" FontSize="15"/>
+                    </Button>
                     <TextBlock x:Name="TimeText" Margin="14,0,0,0" FontFamily="Consolas" FontSize="14" Foreground="{StaticResource SubtextBrush}"
                                VerticalAlignment="Center" Text="00:00.0 / 00:00.0"/>
                     <!-- 1.9.0: płynne przybliżenie (domyślnie wyłączone) -->

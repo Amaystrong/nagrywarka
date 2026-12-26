@@ -26,7 +26,18 @@ public sealed record ConvertRequest(
     /// <summary>1.9.0: rozmyte fragmenty (piksele źródła, czasy na osi źródła).</summary>
     IReadOnlyList<BlurArea>? Blurs = null,
     /// <summary>1.9.0: płynne przybliżenie (null / puste = wyłączone).</summary>
-    ZoomRequest? Zoom = null);
+    ZoomRequest? Zoom = null,
+    /// <summary>2.1.0: wycięte fragmenty ze środka (oś źródła); null / puste = bez wycinania, wynik jak w 2.0.1.</summary>
+    IReadOnlyList<TimeRange>? Cuts = null)
+{
+    /// <summary>Wycięcia w przyciętym zakresie, względem jego początku (scalone).</summary>
+    public IReadOnlyList<TimeRange> LocalCuts => Nagrywarka.Cuts.Local(Cuts, TrimStart, TrimEnd);
+    public bool HasCuts => LocalCuts.Count > 0;
+    /// <summary>Długość wyniku przed przyspieszeniem: przycięty zakres bez wyciętych fragmentów.</summary>
+    public double Length => Math.Max(0, TrimEnd - TrimStart - Nagrywarka.Cuts.Removed(LocalCuts));
+    /// <summary>Miejsce na osi źródła dla czasu „po wycięciu” (od początku przycięcia).</summary>
+    public double KeptToSource(double kept) => TrimStart + Nagrywarka.Cuts.KeptToLocal(LocalCuts, kept);
+}
 
 /// <summary>1.9.0: bloki przybliżenia + rozmiar źródła i jego klatki na sekundę (filtr liczy czas z numeru klatki).</summary>
 public sealed record ZoomRequest(IReadOnlyList<ZoomBlock> Blocks, int SourceWidth, int SourceHeight, double Fps)
@@ -130,7 +141,7 @@ public static class VideoConverter
                         : "Próbka ruchu pominięta (krótki klip) – reguły jak dotąd.", null, true));
                 }
                 if (mode != SplitMode.Off)
-                    parts = PartsFor(req.Crop?.W ?? info.Width, req.Crop?.H ?? info.Height, req.TrimEnd - req.TrimStart, req.Speed, req.Fps,
+                    parts = PartsFor(req.Crop?.W ?? info.Width, req.Crop?.H ?? info.Height, req.Length, req.Speed, req.Fps,
                         req.MaxHeight, req.Codec, req.Window, req.IncludeAudio && info.HasAudio, mode, req.ContentFactor ?? 1);
             }
         }
@@ -145,16 +156,7 @@ public static class VideoConverter
         progress.Report(new ConvertProgress($"Film jest za długi na jeden plik w dobrej jakości – dzielę go na {parts} części (każda w limicie)" +
             (parallel > 1 ? $", kodowanie po {parallel} naraz." : "."), null, true));
 
-        double len = (req.TrimEnd - req.TrimStart) / parts;
-        var dir = Path.GetDirectoryName(req.Output)!;
-        var name = Path.GetFileNameWithoutExtension(req.Output);
-        var ext = Path.GetExtension(req.Output);
-        var reqs = Enumerable.Range(0, parts).Select(i => req with
-        {
-            TrimStart = req.TrimStart + i * len,
-            TrimEnd = i == parts - 1 ? req.TrimEnd : req.TrimStart + (i + 1) * len,
-            Output = Path.Combine(dir, $"{name}_cz{i + 1}{ext}"),
-        }).ToArray();
+        var reqs = SplitRequests(req, parts);
         var results = new ConvertResult?[parts];
         var pct = new double[parts];
         var gate = new object();
@@ -194,6 +196,21 @@ public static class VideoConverter
         }
         foreach (var i in failed.OrderBy(x => x)) await RunAsync(i);
         return results.Select(r => r!).ToList();
+    }
+
+    /// <summary>Żądania kolejnych części: równe na osi po wycięciu (2.1.0), każda z tą samą listą wycięć; nazwy *_cz1, *_cz2…</summary>
+    internal static ConvertRequest[] SplitRequests(ConvertRequest req, int parts)
+    {
+        double len = req.Length / parts;
+        var dir = Path.GetDirectoryName(req.Output) ?? "";
+        var name = Path.GetFileNameWithoutExtension(req.Output);
+        var ext = Path.GetExtension(req.Output);
+        return Enumerable.Range(0, parts).Select(i => req with
+        {
+            TrimStart = req.KeptToSource(i * len),
+            TrimEnd = i == parts - 1 ? req.TrimEnd : req.KeptToSource((i + 1) * len),
+            Output = Path.Combine(dir, $"{name}_cz{i + 1}{ext}"),
+        }).ToArray();
     }
 
     /// <summary>Progress bez przechodzenia przez wątek UI (raport z równoległych części trafia od razu do nadrzędnego).</summary>
@@ -247,12 +264,12 @@ public static class VideoConverter
         //  - obraz łatwy (koder nie dobija do limitu bitrate): od razu najwyższa jakość (stara pętla i tak by tam doszła w 2. próbie),
         //  - limit wiąże, ale koder zostaje pod nim: bitrate startowy trochę wyżej (połowa zmierzonego niedoboru).
         // Pętla poniżej zostaje bez zmian jako zabezpieczenie – plik zawsze ląduje w limicie.
-        if (plan.UsesCq && req.TrimEnd - req.TrimStart >= MotionSampler.MinSeconds)
+        if (plan.UsesCq && req.Length >= MotionSampler.MinSeconds)
         {
             try
             {
-                double mid = (req.TrimStart + req.TrimEnd) / 2;
-                var sampleReq = req with { TrimStart = mid - 1.5 * req.Speed, TrimEnd = mid + 1.5 * req.Speed };
+                double mid = req.Length / 2; // 2.1.0: środek na osi po wycięciu – próbka nie trafia w wycięty kawałek
+                var sampleReq = req with { TrimStart = req.KeptToSource(mid - 1.5 * req.Speed), TrimEnd = req.KeptToSource(mid + 1.5 * req.Speed) };
                 var samplePlan = new Plan
                 {
                     Encoder = plan.Encoder, Kind = plan.Kind, Fallbacks = new(), FpsText = plan.FpsText, Gop = plan.Gop,
@@ -402,7 +419,7 @@ public static class VideoConverter
         else if (kind != EncKind.Nvenc)
             progress.Report(new ConvertProgress($"Kodowanie sprzętowe: {encoder}.", null, true));
 
-        var duration = Math.Max(0.1, req.TrimEnd - req.TrimStart);
+        var duration = Math.Max(0.1, req.Length);
 
         // FPS – "auto" wg długości (AutoFps); w limicie poniżej PlanFor może podnieść płynność, gdy nie kosztuje ostrości
         double fpsValue = AutoFps(req.Fps, duration);
@@ -550,7 +567,7 @@ public static class VideoConverter
         var info = await MediaInfo.ProbeAsync(req.Input, ct);
         bool audio = req.IncludeAudio && info.HasAudio;
         int srcW = req.Crop?.W ?? info.Width, srcH = req.Crop?.H ?? info.Height;
-        double total = Math.Max(0.1, req.TrimEnd - req.TrimStart);
+        double total = Math.Max(0.1, req.Length);
         return SuggestParts(srcW, srcH, total, req.Speed, req.Fps, req.Window, audio, req.Codec, req.ContentFactor ?? 1);
     }
 
@@ -634,7 +651,7 @@ public static class VideoConverter
         {
             var atempo = AtempoChain(req.Speed);
             // przy własnym miksie atempo jest już w grafie (AddInputAndGraph)
-            if (atempo != null && req.Mix?.Graph(atempo) == null) args.AddRange(new[] { "-af", atempo });
+            if (atempo != null && !AudioInGraph(req)) args.AddRange(new[] { "-af", atempo });
             args.AddRange(new[] { "-c:a", "libopus", "-b:a", $"{AudioK}k", "-vbr", "on" });
         }
         else args.Add("-an");
@@ -682,6 +699,9 @@ public static class VideoConverter
                 pre.Add(path.Filter(fps, req.TrimStart));
             }
         }
+        // 2.1.0: wycięcia – po rysunkach, rozmyciach i przybliżeniu (liczą czas na osi źródła), przed przyspieszeniem
+        var cuts = req.LocalCuts;
+        if (cuts.Count > 0) pre.Add(Nagrywarka.Cuts.VideoFilter(cuts));
         if (Math.Abs(req.Speed - 1) > 0.001) pre.Add($"setpts=PTS/{FFmpeg.Inv(req.Speed)}");
         var chain = string.Join(",", pre.Append(tail).Where(x => x.Length > 0));
 
@@ -698,7 +718,7 @@ public static class VideoConverter
         {
             micInput = 1 + overlays.Count;
         }
-        var audioGraph = mapAudio ? req.Mix?.Graph(AtempoChain(req.Speed), micInput) : null;
+        var audioGraph = mapAudio ? AudioGraph(req, micInput) : null;
         void AddMicInput()
         {
             if (micInput < 0) return;
@@ -747,6 +767,29 @@ public static class VideoConverter
             args.AddRange(new[] { "-filter_complex", fc.ToString(), "-map", "[vout]" });
             if (mapAudio) args.AddRange(new[] { "-map", audioMap });
         }
+    }
+
+    /// <summary>Czy dźwięk idzie przez filter_complex ([aout]) – wtedy atempo jest w grafie, nie w -af.</summary>
+    private static bool AudioInGraph(ConvertRequest req) => req.HasCuts || req.Mix?.Graph(null) != null;
+
+    /// <summary>
+    /// Graf dźwięku dający [aout]: suwaki głośności (AudioMix), 2.1.0: wycięcia, atempo. null = zwykła ścieżka 0 (jak w 1.7.6).
+    /// Bez wycięć – dokładnie ten sam graf co w 2.0.1.
+    /// </summary>
+    private static string? AudioGraph(ConvertRequest req, int micInput)
+    {
+        var atempo = AtempoChain(req.Speed);
+        var cuts = req.LocalCuts;
+        if (cuts.Count == 0) return req.Mix?.Graph(atempo, micInput);
+        var mix = req.Mix?.Graph(null, micInput);
+        string src = "[0:a:0]";
+        string head = "";
+        if (mix != null)
+        {
+            head = mix[..mix.LastIndexOf("[aout]", StringComparison.Ordinal)] + "[amx];";
+            src = "[amx]";
+        }
+        return head + Nagrywarka.Cuts.AudioGraph(cuts, req.TrimEnd - req.TrimStart, src, "[aout]", atempo);
     }
 
     // SET_ENCODER_OPTIONS z .bat

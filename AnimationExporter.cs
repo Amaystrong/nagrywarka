@@ -35,7 +35,7 @@ public static class AnimationExporter
         var dir = Path.GetDirectoryName(req.Output)!;
         var work = Path.Combine(dir, format == Format.Gif ? "praca.gif" : "praca.webp");
         var palette = Path.Combine(dir, "paleta.png");
-        double outSeconds = Math.Max(0.1, (req.TrimEnd - req.TrimStart) / req.Speed);
+        double outSeconds = Math.Max(0.1, req.Length / req.Speed);
         int maxW = Math.Max(2, srcWidth);
 
         // kandydaci: (szerokość, fps) od najlepszego; szerokość nie większa niż źródło (po kadrze)

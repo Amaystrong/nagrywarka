@@ -102,6 +102,7 @@ public partial class EditorWindow : Window
 
         SetupDrawing();
         SetupZoom();
+        SetupCuts(); // 2.1.0
 
         _timer.Tick += (_, _) => OnTick();
         Loaded += OnLoaded;
@@ -314,6 +315,9 @@ public partial class EditorWindow : Window
         var pos = Player.Position.TotalSeconds;
         if (_playing)
         {
+            double nowT = _playClock.Elapsed.TotalSeconds;
+            if (IgnoreStaleAfterSkip(pos, nowT)) pos = _skipFloor;
+            if (SkipCutDuringPlay(pos, nowT) is { } skipped) { if (double.IsNaN(skipped)) return; pos = skipped; }
             Timeline.Position = pos;
             if (pos >= Timeline.End)
             {
@@ -384,6 +388,7 @@ public partial class EditorWindow : Window
         if (!_mediaReady) return;
         if (_playing) { PausePlayback(); return; }
         if (Timeline.Position < Timeline.Start || Timeline.Position >= Timeline.End - 0.05) SeekTo(Timeline.Start);
+        SkipCutAtStart(); // 2.1.0: start w wyciętym kawałku – od jego końca
         PlayFromTimeline();
     }
 
@@ -401,9 +406,11 @@ public partial class EditorWindow : Window
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox) return;
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { if (!UndoZoom()) Undo(); e.Handled = true; return; }
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { UndoAny(); e.Handled = true; return; }
         switch (e.Key)
         {
+            case Key.X when Keyboard.Modifiers == ModifierKeys.None: MarkCut(); e.Handled = true; break;
+            case Key.Escape when _pendingCut != null: CancelPendingCut(); SetStatus(StatusKind.Info, "Anulowano wycinanie."); e.Handled = true; break;
             case Key.C when Keyboard.Modifiers == ModifierKeys.None: SetCropMode(!Crop.Active); e.Handled = true; break;
             case Key.Enter when Crop.Active: SetCropMode(false); e.Handled = true; break;
             case Key.Escape when Crop.Active: SetCropMode(false); e.Handled = true; break;
@@ -576,7 +583,7 @@ public partial class EditorWindow : Window
         DrawToolbar.Children.Add(Separator());
 
         var undo = new Button { Style = (Style)res["IconButton"], Content = "", Width = 34, Height = 32, ToolTip = "Cofnij (Ctrl+Z)", Focusable = false };
-        undo.Click += (_, _) => Undo();
+        undo.Click += (_, _) => UndoAny();
         var del = new Button { Style = (Style)res["IconButton"], Content = "", Width = 34, Height = 32, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Usuń zaznaczony rysunek (Delete)", Focusable = false };
         del.Click += (_, _) => DeleteSelected();
         DrawToolbar.Children.Add(undo);
@@ -1027,6 +1034,7 @@ public partial class EditorWindow : Window
     private void PushUndo()
     {
         _lastChangeWasZoom = false;
+        _lastChangeWasCut = false;
         _undo.Push(_ann.Select(a => a.Clone()).ToList());
         if (_undo.Count > 100) { var keep = _undo.Take(100).Reverse().ToList(); _undo.Clear(); foreach (var k in keep) _undo.Push(k); }
     }
@@ -1255,7 +1263,7 @@ public partial class EditorWindow : Window
         var output = TempFiles.NewClipboardFile(suffix, ext, baseName: _baseName);
         var req = new ConvertRequest(_recording, output, Timeline.Start, Timeline.End, target, _settings.Codec,
             _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(target),
-            ExportAnnotations(), CurrentCrop(), CurrentMix(), _factorKey == FactorKey() ? _factor : null, ExportBlurs(), ExportZoom());
+            ExportAnnotations(), CurrentCrop(), CurrentMix(), _factorKey == FactorKey() ? _factor : null, ExportBlurs(), ExportZoom(), ExportCuts());
 
         int attempt = 1;
         var progress = new Progress<ConvertProgress>(p =>
@@ -1520,7 +1528,7 @@ public partial class EditorWindow : Window
 
     /// <summary>Od czego zależy próbka: plik, zakres, przyspieszenie, kodek, kadr.</summary>
     private string FactorKey() =>
-        FormattableString.Invariant($"{Timeline.Start:0.0}|{Timeline.End:0.0}|{_settings.Speed}|{_settings.Codec}|{CurrentCrop()}");
+        FormattableString.Invariant($"{Timeline.Start:0.0}|{Timeline.End:0.0}|{_settings.Speed}|{_settings.Codec}|{CurrentCrop()}|{CutsKey()}");
 
     /// <summary>Próbka po 0,8 s spokoju (przesuwanie suwaków nie odpala jej co chwilę); w trakcie konwersji – nie.</summary>
     private void ScheduleSample()
@@ -1536,7 +1544,7 @@ public partial class EditorWindow : Window
             var k = FactorKey();
             var cts = _factorCts = new CancellationTokenSource();
             var req = new ConvertRequest(_recording, "", Timeline.Start, Timeline.End, _settings.Target, _settings.Codec,
-                false, _settings.Fps, _settings.MaxHeight, _settings.Speed, null, null, CurrentCrop());
+                false, _settings.Fps, _settings.MaxHeight, _settings.Speed, null, null, CurrentCrop(), Cuts: ExportCuts());
             double? f = null;
             try { f = await Task.Run(() => MotionSampler.FactorAsync(req, cts.Token)); }
             catch (OperationCanceledException) { return; }
@@ -1558,7 +1566,8 @@ public partial class EditorWindow : Window
 
     private void UpdateRangeText()
     {
-        var len = Math.Max(0, Timeline.End - Timeline.Start);
+        var len = KeptLength(); // 2.1.0: bez wyciętych fragmentów
+        int cutCount = LocalCuts().Count;
         var speed = _settings.Speed;
         var outLen = len / speed;
         StartTimeText.Text = Fmt(Timeline.Start);
@@ -1566,6 +1575,8 @@ public partial class EditorWindow : Window
         LengthText.Text = FmtShort(len);
 
         var info = Math.Abs(speed - 1) > 0.001 ? $"po przyspieszeniu {FFmpeg.Inv(speed)}×: {FmtShort(outLen)}" : "długość po przycięciu";
+        if (cutCount > 0) info = $"{Cuts.Describe(LocalCuts())} mniej  ·  " + info;
+        LengthText.ToolTip = cutCount > 0 ? "Długość po przycięciu i wycięciu fragmentów" : "Długość po przycięciu";
         var window = _settings.Window(_settings.Target);
         if (_settings.Target == TargetPlatform.Gif) info += "  ·  animacja bez dźwięku, rozmiar dobierany automatycznie";
         else if (outLen > 0.05) info += "  ·  " + PlanText(len, window);

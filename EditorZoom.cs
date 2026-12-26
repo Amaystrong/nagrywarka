@@ -145,6 +145,7 @@ public partial class EditorWindow
     private void ZoomChanged()
     {
         _lastChangeWasZoom = true;
+        _lastChangeWasCut = false;
         ZoomTrackBar.InvalidateVisual();
         ZoomEdit.Refresh();
         UpdateZoomPreview(Timeline.Position);
@@ -226,12 +227,18 @@ public partial class EditorWindow
         double dt = Math.Clamp(now - _lastFrameAt, 0, 0.1);
         _lastFrameAt = now;
         double raw = Player.Position.TotalSeconds;
+        if (IgnoreStaleAfterSkip(raw, now)) raw = _skipFloor; // 2.1.0: tuż po przeskoku wycięcia
         if (raw != _rawPos) { _rawPos = raw; _rawAt = now; }
         double est = _rawPos + Math.Min(0.1, now - _rawAt); // od ostatniej zmiany pozycji film szedł dalej
         _shownPos += dt;
         double err = est - _shownPos;
         if (Math.Abs(err) > 0.25) _shownPos = est; else _shownPos += err * 0.08;
         double pos = Math.Clamp(_shownPos, 0, Timeline.Duration);
+        if (SkipCutDuringPlay(pos, now) is { } skipped)
+        {
+            if (double.IsNaN(skipped)) return; // wycięcie do końca przycięcia – stop
+            pos = _shownPos = _rawPos = skipped; _rawAt = now;
+        }
         Timeline.Position = pos;
         if (pos >= Timeline.End)
         {
