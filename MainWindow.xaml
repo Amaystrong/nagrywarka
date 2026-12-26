@@ -137,6 +137,9 @@
                             </DockPanel>
                             <CheckBox x:Name="MicBox" Content="Mikrofon" Click="Setting_Changed"/>
                             <CheckBox x:Name="CursorBox" Content="Pokaż kursor myszy" Click="Setting_Changed"/>
+                            <!-- 2.1.0: ukrywanie powiadomień Windows na czas nagrania (domyślnie wyłączone) -->
+                            <CheckBox x:Name="HideNotificationsBox" Click="Setting_Changed" Content="Ukrywaj powiadomienia Windows podczas nagrywania"
+                                      ToolTip="Na czas nagrania (obrazu albo dźwięku – nie powtórki w tle) wyłącza wyskakujące powiadomienia Windows, a po nagraniu przywraca Twoje ustawienie. Powiadomienia z tego czasu mogą przepaść – Windows może ich nie pokazać także później. Trybu „Nie przeszkadzać” program nie zmienia. Nagrywanie samego okna (W) i tak nie łapie powiadomień."/>
                             <DockPanel Margin="0,6,0,0">
                                 <TextBlock Text="Płynność nagrania" Width="150" Style="{StaticResource Label}"/>
                                 <ComboBox x:Name="RecordFpsBox" SelectionChanged="Setting_Changed"/>

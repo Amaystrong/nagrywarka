@@ -71,6 +71,8 @@ Filename: "{app}\Nagrywarka.exe"; Description: "Uruchom Nagrywarkę"; Flags: now
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM Nagrywarka.exe /F /T"; Flags: runhidden; RunOnceId: "ZamknijNagrywarke"
+; 2.1.0: odinstalowanie w trakcie nagrania (program zamknięty siłą) – przywróć powiadomienia Windows, zanim zniknie program
+Filename: "{app}\Nagrywarka.exe"; Parameters: "--przywroc-powiadomienia"; Flags: runhidden waituntilterminated; RunOnceId: "PrzywrocPowiadomienia"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -80,6 +82,10 @@ begin
   // Program działa w tle (ikona przy zegarze) – zamykamy go przed podmianą plików.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Nagrywarka.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
+  // 2.1.0: aktualizacja w trakcie nagrania – stara kopia (2.1.0+) przywraca powiadomienia Windows, zanim zostanie podmieniona.
+  // Znacznik zapisuje tylko 2.1.0 i nowsze, więc starsza wersja nie dostanie nieznanego przełącznika.
+  if FileExists(ExpandConstant('{userappdata}\Nagrywarka\powiadomienia-przywroc.json')) and FileExists(ExpandConstant('{app}\Nagrywarka.exe')) then
+    Exec(ExpandConstant('{app}\Nagrywarka.exe'), '--przywroc-powiadomienia', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
 

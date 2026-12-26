@@ -485,6 +485,7 @@ public partial class MainWindow : Window
         RecordingEffects? effects = null;
         InputLog? input = null;
         string? session = null;
+        bool hidNotifications = false;
         try
         {
             if (wasVisible)
@@ -508,6 +509,12 @@ public partial class MainWindow : Window
             RestoreForeground(_prevForeground);
             if (!await _toolbar.CountdownAsync(2)) { Restore(previousState, wasVisible); return; }
 
+            // 2.1.0: powiadomienia Windows ukryte na czas nagrania (gdy włączone w ustawieniach); powtórki to nie dotyczy
+            if (_settings.HideNotificationsWhileRecording && NotificationGuard.Current is { } ng)
+            {
+                hidNotifications = ng.Begin();
+                Log.Write("powiadomienia: " + ng.LastAction);
+            }
             session = TempFiles.NewSession();
             recorder = new ScreenRecorder(region, rec, session);
             try
@@ -591,6 +598,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            if (hidNotifications) { NotificationGuard.Current?.End(); Log.Write("powiadomienia: " + NotificationGuard.Current?.LastAction); }
             _stopTcs = null;
             effects?.Dispose(); // haki zawsze zdjęte – także przy błędzie
             input?.Dispose();
@@ -642,6 +650,7 @@ public partial class MainWindow : Window
         FillAudioSources(false);
         MicBox.IsChecked = s.RecordMicrophone;
         CursorBox.IsChecked = s.ShowCursor;
+        HideNotificationsBox.IsChecked = s.HideNotificationsWhileRecording;
         FxCursorBox.IsChecked = s.EffectCursor;
         FxClicksBox.IsChecked = s.EffectClicks;
         FxKeysBox.IsChecked = s.EffectKeys;
@@ -685,6 +694,7 @@ public partial class MainWindow : Window
         AudioSourcePanel.Visibility = s.RecordSystemAudio ? Visibility.Visible : Visibility.Collapsed;
         if (audioChanged && s.ReplayEnabled) _ = ApplyReplayAsync(); // powtórka nagrywa dźwięk wg tych samych ustawień
         s.ShowCursor = CursorBox.IsChecked == true;
+        s.HideNotificationsWhileRecording = HideNotificationsBox.IsChecked == true;
         s.EffectCursor = FxCursorBox.IsChecked == true;
         s.EffectClicks = FxClicksBox.IsChecked == true;
         s.EffectKeys = FxKeysBox.IsChecked == true;

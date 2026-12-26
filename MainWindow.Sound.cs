@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
@@ -184,8 +184,15 @@ public partial class MainWindow
         UpdateSoundButton();
         var recorders = new List<AudioRecorder>();
         string? session = null;
+        bool hidNotifications = false;
         try
         {
+            // 2.1.0: dźwięk powiadomień też by się nagrał – ukryte na czas nagrania, jak przy obrazie
+            if (_settings.HideNotificationsWhileRecording && NotificationGuard.Current is { } ng)
+            {
+                hidNotifications = ng.Begin();
+                Log.Write("powiadomienia: " + ng.LastAction);
+            }
             session = TempFiles.NewSession();
             var s = _settings;
             // dźwięk komputera, gdy zaznaczony – albo gdy nie ma żadnego źródła (sam przycisk „Nagraj dźwięk” ma coś nagrać)
@@ -243,6 +250,7 @@ public partial class MainWindow
         }
         finally
         {
+            if (hidNotifications) { NotificationGuard.Current?.End(); Log.Write("powiadomienia: " + NotificationGuard.Current?.LastAction); }
             foreach (var r in recorders) r.Dispose();
             TempFiles.DeleteSession(session);
             _soundBar?.Close();

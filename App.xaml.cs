@@ -30,6 +30,18 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 2.1.0: deinstalator / RunOnce / instalator – tylko przywrócenie powiadomień po przerwanym nagraniu, bez okien
+        if (e.Args.Any(a => a.Equals("--przywroc-powiadomienia", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                var g = new NotificationGuard(new RegistryNotificationStore(), NotificationGuard.DefaultMarkerPath, null);
+                Log.Write("powiadomienia (--przywroc-powiadomienia): " + g.RecoverIfNeeded());
+            }
+            catch (Exception ex) { Log.Write("powiadomienia: przywracanie nie wyszło – " + ex.Message); }
+            Shutdown();
+            return;
+        }
 #if DEBUG
         Mark("OnStartup: początek");
         TestMode = e.Args.Any(a => (a.StartsWith("--test", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-powtorka", StringComparison.OrdinalIgnoreCase) && !a.Equals("--test-wyjscie", StringComparison.OrdinalIgnoreCase))
@@ -80,6 +92,19 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        // 2.1.0: najpierw (przed wszystkim innym) przywrócenie powiadomień, gdyby poprzednie nagranie skończyło się awarią
+        // albo brakiem prądu. W testach – zawsze udawany rejestr (prawdziwego ustawienia użytkownika testy nie dotykają).
+        try
+        {
+            NotificationGuard.Current = new NotificationGuard(
+                TestMode ? new FakeNotificationStore() : new RegistryNotificationStore(), NotificationGuard.DefaultMarkerPath,
+                TestMode || Environment.ProcessPath is not { } exe ? null : $"\"{exe}\" --przywroc-powiadomienia");
+            var rec = NotificationGuard.Current.RecoverIfNeeded();
+            if (rec != "brak znacznika") Log.Write("powiadomienia: " + rec);
+        }
+        catch (Exception ex) { Log.Write("powiadomienia: " + ex.Message); }
+        SessionEnding += (_, _) => NotificationGuard.Current?.End(); // wylogowanie / zamknięcie Windows w trakcie nagrania
 
         DispatcherUnhandledException += OnUnhandled;
         FFmpeg.Locate();
@@ -217,6 +242,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { NotificationGuard.Current?.End(); } catch { }
         _tray?.Dispose();
         _tray = null;
         _showEvent?.Dispose();

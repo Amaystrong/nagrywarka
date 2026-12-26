@@ -34,6 +34,10 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    Pasek z czasem / Stop / koszem pojawia się w tym samym miejscu – u góry, na środku monitora.
    Na pasku „Nagraj” są też przełączniki dźwięku systemowego i mikrofonu (klawisze S / M) oraz efektów do poradników:
    podświetlenie kursora, efekt kliknięć i pokazywanie klawiszy (widoczne na nagraniu; kolor, rozmiar i widoczność w oknie głównym).
+   **Ukrywanie powiadomień Windows** (2.1.0, okno główne, domyślnie wyłączone): na czas nagrania obrazu albo dźwięku
+   (nie powtórki w tle) wyłącza wyskakujące powiadomienia, a potem przywraca dokładnie Twoje ustawienie – także po awarii,
+   braku prądu, wylogowaniu, aktualizacji albo odinstalowaniu w trakcie. Zmienisz je sam w trakcie – zostaje Twój wybór.
+   Powiadomienia z tego czasu mogą przepaść. Trybu „Nie przeszkadzać” program nie zmienia. Nagrywanie okna (W) i tak ich nie łapie.
    Przełączniki na pasku działają tylko dla tego jednego nagrania – domyślne wartości ustawiasz w oknie głównym.
    Podświetlenie kursora widać tylko w ruchu (w bezruchu po ~0,6 s znika) i nie pokazuje się, gdy gra ukrywa kursor.
    Klawisze: domyślnie tylko skróty z Ctrl / Alt / Win i klawisze specjalne – zwykłe litery (np. hasła) nie są pokazywane,
@@ -48,6 +52,11 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
+   **Wycinanie ze środka** (2.1.0): **✂** (albo X) w miejscu odtwarzania zaznacza początek, drugi raz – koniec (Esc anuluje).
+   Wycięty fragment to czerwony pasek na osi; ↺ (albo prawy klik → „Przywróć ten fragment”) go przywraca, Ctrl+Z cofa.
+   Wycięć może być wiele, podgląd je przeskakuje, a długość, szacunek i części liczą tylko to, co zostaje. Rysunki, rozmycia,
+   przybliżenie, przyspieszenie, osobne ścieżki dźwięku i GIF / WebP zostają w swoim czasie; cięcie co do klatki,
+   sklejenia dźwięku z krótkim (6 ms) wyciszeniem bez trzasków.
 6. **Strzałki, ramki i tekst** (pasek „Rysuj” nad podglądem; skróty V / A / R / T): wybierz narzędzie, kolor i grubość,
    przeciągnij na podglądzie (tekst: kliknij i pisz – Enter gotowe, Shift+Enter nowa linia, Esc anuluj; czcionki
    Montserrat ExtraBold – licencja OFL w `Assets/Fonts` – albo Segoe UI Semibold, 3 wielkości, opcjonalne ciemne tło).
