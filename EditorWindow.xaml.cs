@@ -332,7 +332,10 @@ public partial class EditorWindow : Window
     }
 
     private double? _scrubTarget;
-    private bool _scrubMuted, _mutedBeforeScrub, _resumeAfterDrag;
+    // 2.1.3: podgląd wyciszony od otwarcia (IsMuted w XAML) – dźwięk włącza dopiero odtwarzanie (RestoreSound w PlayFromTimeline)
+    private bool _scrubMuted = true, _mutedBeforeScrub, _resumeAfterDrag;
+    /// <summary>Tylko testy: zachowanie sprzed 2.1.3 (przewijanie przy pauzie bez wyciszenia).</summary>
+    internal static bool TestOldSeekSound;
 
     // UWAGA (przyczyna błędu z 1.6.4): zmiana IsMuted / Volume w WPF MediaElement przy pauzie przestawia podgląd
     // na pierwszą klatkę filmu. Dlatego wyciszamy tylko na początku przeciągania (potem i tak jest przewinięcie),
@@ -373,6 +376,9 @@ public partial class EditorWindow : Window
 
     private void SeekTo(double t)
     {
+        // 2.1.3: przy pauzie każde przewinięcie (strzałki, kliknięcie w oś, skok do wycięcia…) bez dźwięku – MediaElement
+        // z ScrubbingEnabled odtwarza po przewinięciu ułamek sekundy dźwięku („strzał” z głośników). W trakcie odtwarzania bez zmian.
+        if (!_playing && !TestOldSeekSound) MuteForScrub();
         Timeline.Position = t;
         Annotations.Time = Timeline.Position;
         Blurs.Time = Timeline.Position;
@@ -894,6 +900,9 @@ public partial class EditorWindow : Window
     internal double TestTrimEnd => Timeline.End;
     internal bool TestMuted => Player.IsMuted;
     internal void TestSetMuted(bool m) => Player.IsMuted = m;
+    internal void TestKey(Key k) => OnKey(this, new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, k) { RoutedEvent = Keyboard.KeyDownEvent });
+    internal void TestTimelineClick(double t) => Timeline.TestRaiseSeek(t);
+    internal double TestVolume => Player.Volume;
     internal void TestSetVolume(double v) => Player.Volume = v;
     internal string TestMediaState => $"gotowy={_mediaReady}, czas={(Player.NaturalDuration.HasTimeSpan ? Player.NaturalDuration.TimeSpan.TotalSeconds : -1):0.0}, Player.Position={Player.Position.TotalSeconds:0.00}, CanPause={Player.CanPause}";
     internal void TestDragTrimEnd(double t) => Timeline.TestDragThumb(true, t);

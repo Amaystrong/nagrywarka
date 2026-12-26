@@ -75,6 +75,8 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    liczone od dłuższego boku – tekstu pod nimi nie da się odczytać.
    2.1.2: podgląd rozmycia w edytorze zakrywa prostokąt do samej krawędzi także przy brzegu filmu (wcześniej brzeg był
    półprzezroczysty i prześwitywał tekst; plik po konwersji był zakryty poprawnie).
+   2.1.3: przewijanie podglądu przy pauzie (strzałki, kliknięcie w oś, przeciąganie) jest ciche – bez krótkiego „strzału” z głośników;
+   dźwięk włącza się dopiero przy odtwarzaniu.
    **Przybliżenie** (1.9.0, przełącznik obok czasu, domyślnie wyłączony): kamera płynnie najeżdża tam, gdzie klikałeś w trakcie
    nagrywania (kliknięcia blisko siebie = jeden najazd z płynnym przejazdem), a potem odjeżdża. Bloki pod osią czasu:
    przeciąganie środka / końców, Delete usuwa, **+** (albo Z) dodaje przybliżenie w miejscu odtwarzania – też dla starych

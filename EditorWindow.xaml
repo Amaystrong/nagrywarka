@@ -61,7 +61,7 @@
                         </StackPanel>
                         <!-- 1.9.0: obraz + rozmycia + rysunki razem pod transformacją przybliżenia (podgląd = wynik) -->
                         <Grid x:Name="ZoomHost">
-                        <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                        <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close" IsMuted="True"
                                       ScrubbingEnabled="True" Stretch="Uniform"/>
                         <TextBlock x:Name="PreviewError" Visibility="Collapsed" Foreground="#AAA" TextWrapping="Wrap"
                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"

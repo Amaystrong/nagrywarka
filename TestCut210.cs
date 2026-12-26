@@ -571,6 +571,7 @@ public partial class App
         ed.TestSeek(1.4);
         int skips0 = ed.TestSkips;
         ed.TestPlay();
+        mutedBefore = ed.TestMuted; // 2.1.3: podgląd wyciszony przy pauzie, dźwięk od Play – porównanie z trakcie odtwarzania
         var seen = new List<double>();
         var t0 = System.Diagnostics.Stopwatch.StartNew();
         while (t0.ElapsedMilliseconds < 3500 && ed.TestTimeline.Position < 4.2) { seen.Add(ed.TestTimeline.Position); await Task.Delay(15); }
@@ -580,7 +581,7 @@ public partial class App
         L($"     odtwarzanie od 1,4 s: {seen.Count} odczytów, w wycięciu {inside}, doszło do {reached:0.00} s w {t0.ElapsedMilliseconds} ms, przeskoków {ed.TestSkips - skips0}");
         Check(ed.TestSkips > skips0 && inside == 0 && reached > 3.6, "podgląd przeskakuje wycięty kawałek (znacznik nie wchodzi w czerwony pasek)");
         await Task.Delay(300);
-        Check(ed.TestPlayerPosition > 3.4 && ed.TestMuted == mutedBefore, $"po pauzie podgląd zostaje w miejscu ({ed.TestPlayerPosition:0.00} s), wyciszenie bez zmian (błąd 1.6.4 nie wraca)");
+        Check(ed.TestPlayerPosition > 3.4 && ed.TestMuted == mutedBefore, $"po pauzie podgląd zostaje w miejscu ({ed.TestPlayerPosition:0.00} s), wyciszenie bez zmian przy samej pauzie (błąd 1.6.4 nie wraca)");
         // start w środku wycięcia – od jego końca
         ed.TestSeek(2.6);
         ed.TestPlay();

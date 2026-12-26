@@ -124,6 +124,7 @@ public sealed class TrimSlider : Grid
     internal void TestBeginPlayheadDrag() { _dragging = true; PlayheadDragStarted?.Invoke(); }
     internal void TestMovePlayhead(double t) => DragTo(X(t));
     internal void TestEndPlayheadDrag() { _dragging = false; PlayheadDragEnded?.Invoke(); }
+    internal void TestRaiseSeek(double t) => SeekRequested?.Invoke(t);
     internal void TestDragPlayhead(double t)
     {
         _dragging = true;

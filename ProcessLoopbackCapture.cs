@@ -34,6 +34,8 @@ public sealed class ProcessLoopbackCapture : IWaveIn
     private long _framesOut;
 
     public ProcessLoopbackCapture(string processName) => ProcessName = processName;
+    /// <summary>Tylko testy: nagrywaj ten proces (np. własny), a nie szukaj po nazwie.</summary>
+    internal int? TestPid { get; init; }
 
     public void StartRecording()
     {
@@ -59,7 +61,7 @@ public sealed class ProcessLoopbackCapture : IWaveIn
         {
             while (!_stop)
             {
-                int? pid = AppAudio.FindRootProcess(ProcessName);
+                int? pid = TestPid ?? AppAudio.FindRootProcess(ProcessName);
                 if (pid == null)
                 {
                     Status?.Invoke($"{ProcessName}: nie działa – cisza, czekam na uruchomienie");
