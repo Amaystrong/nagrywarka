@@ -49,6 +49,10 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    ostatnia klatka; zamknięte: nagranie kończy się i zostaje zapisane. Efekty kursora / kliknięć / klawiszy są dodawane po
    zatrzymaniu („Dodaję efekty…”). Nie da się nagrać okien chronionych (np. filmy z DRM) i części gier w trybie pełnoekranowym
    wyłącznym – wtedy program mówi, co zrobić (tryb okna bez ramki albo zaznaczenie obszaru). Tryb jest zapamiętywany.
+   2.1.1: dźwięk domyślnie tylko z aplikacji nagrywanego okna (S na pasku: aplikacja → cały komputer → wył.). Kursor jest
+   dorysowywany po zatrzymaniu tylko tam, gdzie był nad widoczną częścią okna („Dodaję kursor…”), a klawisze – tylko wpisywane
+   w tym oknie. Przeglądarki (np. Firefox, Chrome) i część programów przestają się rysować, gdy ich okno jest całkiem zasłonięte –
+   obraz wtedy stoi; pasek nagrywania o tym mówi („zostaw na wierzchu choć skrawek okna”).
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
@@ -67,6 +71,8 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    **Rozmyj** (B, 1.9.0): przeciągnij prostokąt na dane, hasło, twarz… – pikseloza dużymi blokami + rozmycie (każda konwersja
    z innym losowym szumem), tekstu nie da się odczytać ani odtworzyć. Przesuwanie, rozmiar i czas jak przy ramce; podgląd
    wygląda jak wynik.
+   2.1.1: w niskich prostokątach (poniżej 32 px) nie ma już zielonych kresek (błąd rozmycia w FFmpeg), a cienkie paski mają bloki
+   liczone od dłuższego boku – tekstu pod nimi nie da się odczytać.
    **Przybliżenie** (1.9.0, przełącznik obok czasu, domyślnie wyłączony): kamera płynnie najeżdża tam, gdzie klikałeś w trakcie
    nagrywania (kliknięcia blisko siebie = jeden najazd z płynnym przejazdem), a potem odjeżdża. Bloki pod osią czasu:
    przeciąganie środka / końców, Delete usuwa, **+** (albo Z) dodaje przybliżenie w miejscu odtwarzania – też dla starych

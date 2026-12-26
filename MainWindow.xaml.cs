@@ -539,7 +539,9 @@ public partial class MainWindow : Window
 
             // efekty do poradników (kursor / kliknięcia / klawisze) – tylko w trakcie nagrywania.
             // Tryb okna: okienka efektów nie trafiają do nagrania okna – zapisujemy zdarzenia i wtapiamy je po zatrzymaniu.
-            bool burnEffects = region.IsWindow && RecordingEffects.AnyEnabled(rec);
+            // 2.1.1: także sam kursor (nagranie okna jest bez kursora Windows – dorysowujemy go tylko nad widoczną częścią okna)
+            bool burnEffects = region.IsWindow && (RecordingEffects.AnyEnabled(rec) || rec.ShowCursor);
+            if (region.IsWindow) Log.Write($"nagrywanie okna: {WindowTarget.Refresh(region.Window)?.ProcessName ?? "?"}, {recorder.OutputSize.Width}x{recorder.OutputSize.Height}, dźwięk: {(rec.RecordSystemAudio ? (ScreenRecorder.AudioAppFor(region, rec) is { Length: > 0 } a ? "aplikacja " + a : "cały komputer") : "wył.")}");
             if (RecordingEffects.AnyEnabled(rec) && !region.IsWindow)
             {
                 try { effects = new RecordingEffects(region, rec); effects.Start(); }
@@ -566,10 +568,10 @@ public partial class MainWindow : Window
                     input.SaveClicks(session, dur, recorder.StopClock);
                     if (burnEffects && EffectsBurner.HasWork(input, rec))
                     {
-                        _toolbar.ShowSaving("Dodaję efekty…");
+                        _toolbar.ShowSaving(RecordingEffects.AnyEnabled(rec) ? "Dodaję efekty…" : "Dodaję kursor…");
                         var sw = System.Diagnostics.Stopwatch.StartNew();
                         var res = await EffectsBurner.BurnAsync(file, input, rec, recorder.StopClock, recorder.EncoderName,
-                            new Progress<double>(p => _toolbar?.ShowSaving($"Dodaję efekty… {p:P0}")));
+                            new Progress<double>(p => _toolbar?.ShowSaving($"{(RecordingEffects.AnyEnabled(rec) ? "Dodaję efekty…" : "Dodaję kursor…")} {p:P0}")));
                         Log.Write($"efekty w nagraniu okna: {(res.Done ? "dodane" : "pominięte")} ({res.Info}), {sw.ElapsedMilliseconds} ms");
                     }
                 }

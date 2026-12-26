@@ -14,6 +14,8 @@ public sealed class AppSettings
     public bool RecordMicrophone { get; set; } = false;
     /// <summary>1.8.0: dźwięk tylko z tej aplikacji (nazwa procesu, np. „chrome”); pusty = cały komputer.</summary>
     public string SystemAudioApp { get; set; } = "";
+    /// <summary>2.1.1: nagrywanie okna – dźwięk całego komputera zamiast samej aplikacji okna. Tylko dla jednego nagrania (pasek „Nagraj”, S).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool WindowAudioWholeComputer { get; set; } = false;
     public bool ShowCursor { get; set; } = true;
     /// <summary>2.1.0: na czas nagrania wyłącza wyskakujące powiadomienia Windows (potem przywraca). Domyślnie wyłączone.</summary>
     public bool HideNotificationsWhileRecording { get; set; } = false;

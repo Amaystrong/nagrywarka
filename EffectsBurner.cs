@@ -27,7 +27,8 @@ public static class EffectsBurner
     public sealed record Result(bool Done, string Info);
 
     public static bool HasWork(InputLog log, AppSettings s) =>
-        (s.EffectCursor && log.CursorSamples.Count > 0) || (s.EffectClicks && log.Clicks.Count > 0) || (s.EffectKeys && log.Keys.Count > 0);
+        (s.EffectCursor && log.CursorSamples.Count > 0) || (s.EffectClicks && log.Clicks.Count > 0) || (s.EffectKeys && log.Keys.Count > 0)
+        || (s.ShowCursor && log.SystemCursor.Any(c => c.Visible));
 
     /// <summary>Wtapia efekty w <paramref name="video"/> (plik zostaje podmieniony). Przy błędzie zostaje nagranie bez efektów.</summary>
     public static async Task<Result> BurnAsync(string video, InputLog log, AppSettings s, double stopClock, string encoder, IProgress<double>? progress = null)
@@ -44,8 +45,10 @@ public static class EffectsBurner
             var clicks = s.EffectClicks ? log.Clicks.Select(c => c with { Clock = V(c.Clock) }).Where(c => c.Clock > -RippleSeconds && c.Clock < dur).ToList() : new();
             var keys = s.EffectKeys ? log.Keys.Select(k => k with { Clock = V(k.Clock) }).Where(k => k.Clock < dur).ToList() : new();
             double scale = cursor.FirstOrDefault()?.Scale ?? DefaultScale(log);
+            var sys = s.ShowCursor ? log.SystemCursor.Select(c => c with { Clock = V(c.Clock) }).ToList() : new();
+            var shapes = log.Shapes.All;
 
-            var plan = await RunSta(() => Prepare(dir, s, W, H, fps, scale, cursor, clicks, keys, dur));
+            var plan = await RunSta(() => Prepare(dir, s, W, H, fps, scale, cursor, clicks, keys, dur, sys, shapes));
             if (plan.Inputs.Count == 0) return new Result(false, "brak efektów do wtopienia");
 
             var output = System.IO.Path.Combine(dir, "z-efektami.mp4");
@@ -70,7 +73,7 @@ public static class EffectsBurner
             if (r.ExitCode != 0 || !File.Exists(output) || new FileInfo(output).Length == 0)
                 return new Result(false, "błąd wtapiania efektów: " + r.StdErr.Trim());
             File.Copy(output, video, true);
-            return new Result(true, $"kursor {cursor.Count} poz., kliknięcia {clicks.Count}, klawisze {keys.Count}, {plan.KeyStates} stanów napisów");
+            return new Result(true, $"kursor Windows {sys.Count} poz. / {shapes.Count} kształtów, podświetlenie {cursor.Count} poz., kliknięcia {clicks.Count}, klawisze {keys.Count}, {plan.KeyStates} stanów napisów");
         }
         catch (Exception ex) { return new Result(false, "wyjątek: " + ex.Message); }
         finally { if (!TestKeepFiles) try { Directory.Delete(dir, true); } catch { } }
@@ -101,7 +104,8 @@ public static class EffectsBurner
     private static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
     private static Plan Prepare(string dir, AppSettings s, int W, int H, int fps, double scale,
-        List<InputLog.CursorSample> cursor, List<InputLog.Click> clicks, List<InputLog.KeyPress> keys, double dur)
+        List<InputLog.CursorSample> cursor, List<InputLog.Click> clicks, List<InputLog.KeyPress> keys, double dur,
+        List<InputLog.SysCursor>? sys = null, IReadOnlyList<CursorShapes.Shape>? shapes = null)
     {
         var inputs = new List<string>();
         var cmds = new List<(double T, string Cmd)>();
@@ -187,6 +191,46 @@ public static class EffectsBurner
                 fc.Append($"[rs{i}]{send}crop@rc{i}=w={cell}:h={cell}:x=0:y=0[rc{i}];{prev}[rc{i}]overlay@ro{i}=x=-10000:y=-10000:shortest=1{o};");
                 prev = o;
             }
+        }
+
+        // --- 2.1.1: kursor Windows w nagraniu okna – tylko tam, gdzie był nad widoczną częścią okna ---
+        if (sys != null && shapes is { Count: > 0 } && sys.Any(c => c.Visible))
+        {
+            double cs = sys.First(c => c.Visible).Scale;
+            int cw = Math.Max(2, (int)Math.Ceiling(shapes.Max(x => x.Width) * cs)), ch = Math.Max(2, (int)Math.Ceiling(shapes.Max(x => x.Height) * cs));
+            var png = System.IO.Path.Combine(dir, "kursor-windows.png");
+            SavePng(png, cw * shapes.Count, ch, dc =>
+            {
+                for (int i = 0; i < shapes.Count; i++)
+                {
+                    var sh = shapes[i];
+                    var bmp = BitmapSource.Create(sh.Width, sh.Height, 96, 96, PixelFormats.Bgra32, null, sh.Bgra, sh.Width * 4);
+                    dc.DrawImage(bmp, new Rect(i * cw, 0, sh.Width * cs, sh.Height * cs));
+                }
+            });
+            inputs.AddRange(new[] { "-loop", "1", "-framerate", fps.ToString(), "-i", png });
+            int src = idx++;
+            var shapeCmds = new List<(double T, string Cmd)>();
+            int lastShape = -1;
+            foreach (var c in sys)
+            {
+                double t = Math.Max(0, c.Clock);
+                if (!c.Visible || c.Shape < 0 || c.Shape >= shapes.Count) { cmds.Add((t, "overlay@sc x -10000, overlay@sc y -10000")); continue; }
+                var sh = shapes[c.Shape];
+                if (c.Shape != lastShape) { shapeCmds.Add((t, $"crop@scc x {c.Shape * cw}")); lastShape = c.Shape; }
+                cmds.Add((t, $"overlay@sc x {N(Math.Round(c.X - sh.HotX * cs))}, overlay@sc y {N(Math.Round(c.Y - sh.HotY * cs))}"));
+            }
+            string send = "";
+            if (shapeCmds.Count > 0)
+            {
+                var f = System.IO.Path.Combine(dir, "kursor-ksztalt.txt");
+                WriteCmds(f, shapeCmds);
+                send = $"sendcmd=f='{Esc(f)}',";
+            }
+            var o = Next();
+            int first = sys.First(c => c.Visible && c.Shape >= 0).Shape;
+            fc.Append($"[{src}:v]{send}crop@scc=w={cw}:h={ch}:x={Math.Max(0, first) * cw}:y=0[scc];{prev}[scc]overlay@sc=x=-10000:y=-10000:shortest=1{o};");
+            prev = o;
         }
 
         // --- klawisze ---

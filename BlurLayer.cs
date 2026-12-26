@@ -128,8 +128,17 @@ public readonly record struct BlurSpec(int X, int Y, int W, int H, int Block, do
         int y = Math.Clamp((int)Math.Floor(r.Y), 0, Math.Max(0, (int)video.Height - 2)) & ~1;
         int w = Math.Clamp((int)Math.Ceiling(r.Right) - x, 2, (int)video.Width - x) & ~1;
         int h = Math.Clamp((int)Math.Ceiling(r.Bottom) - y, 2, (int)video.Height - y) & ~1;
-        int block = Math.Max(20, (int)Math.Round(video.Height / 36.0));
-        block = Math.Min(block, Math.Max(2, Math.Min(w, h))); // mały prostokąt – jeden blok
+        int block = BlockFor(w, h, video.Height);
         return new BlurSpec(x, y, Math.Max(2, w), Math.Max(2, h), block, block * 0.75);
+    }
+
+    /// <summary>
+    /// Blok pikselozy. 2.1.1: ograniczony dłuższym bokiem (wcześniej krótszym) – w cienkim pasku nad tekstem bloki
+    /// były tak małe jak wysokość paska (np. 2 px), więc w poziomie zostawał wzór liter. Mały prostokąt – jeden blok.
+    /// </summary>
+    public static int BlockFor(int w, int h, double videoHeight)
+    {
+        int block = Math.Max(20, (int)Math.Round(videoHeight / 36.0));
+        return Math.Min(block, Math.Max(2, Math.Max(w, h)));
     }
 }

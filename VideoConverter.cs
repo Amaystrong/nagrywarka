@@ -677,6 +677,35 @@ public static class VideoConverter
     /// Wejście (przycięcie) + graf obrazu: rysunki (PNG w układzie źródła, PRZED kadrem – zostają na swoim miejscu),
     /// potem kadr, przyspieszenie i <paramref name="tail"/> (skala / FPS / paleta GIF…). Wspólne dla filmu i animacji.
     /// </summary>
+    /// <summary>
+    /// 2.1.1: gblur w FFmpeg (szybka ścieżka AVX2 / AVX-512) psuje płaszczyzny niższe niż 16 wierszy – wpisuje pasy śmieci,
+    /// a w yuv420p kolor ma połowę wysokości, więc prostokąt rozmycia niższy niż 32 px dawał zielone kreski.
+    /// Niskie łatki rozciągamy w pionie (powielenie wierszy), rozmywamy z tą samą siłą (sigmaV × k) i zmniejszamy z powrotem.
+    /// Prostokąty od 32 px – dokładnie to samo polecenie co wcześniej.
+    /// </summary>
+    internal const int GblurMinRows = 32;
+    /// <summary>Do testów: stare polecenie (bez obejścia) – żeby test pokazał, że wykrywa zielone paski.</summary>
+    internal static bool TestOldGblur;
+
+    /// <summary>
+    /// Jedno rozmycie w grafie filtrów: pikseloza (zmniejszenie = średnia bloku) → szum na średnich (losowy przy każdej
+    /// konwersji) → powiększenie bez wygładzania → rozmycie Gaussa → nałożenie w miejscu prostokąta. Wyjście: [bo{i}].
+    /// </summary>
+    internal static string BlurFragment(BlurArea b, int i, string prev, string enable, int seed)
+    {
+        int cw = Math.Max(1, (int)Math.Ceiling(b.W / (double)b.Block)), ch = Math.Max(1, (int)Math.Ceiling(b.H / (double)b.Block));
+        return $"{prev}split[bm{i}][bs{i}];[bs{i}]crop={b.W}:{b.H}:{b.X}:{b.Y},scale={cw}:{ch}:flags=area,noise=c0s=14:c0f=u:all_seed={seed}," +
+               $"scale={b.W}:{b.H}:flags=neighbor,{GblurSafe(b.W, b.H, b.Sigma)}[bb{i}];" +
+               $"[bm{i}][bb{i}]overlay={b.X}:{b.Y}" + (enable.Length > 0 ? ":" + enable : "") + $"[bo{i}];";
+    }
+
+    internal static string GblurSafe(int w, int h, double sigma)
+    {
+        if (h >= GblurMinRows || TestOldGblur) return $"gblur=sigma={FFmpeg.Inv(sigma, "0.##")}";
+        int k = (GblurMinRows + h - 1) / h;
+        return $"scale={w}:{h * k}:flags=neighbor,gblur=sigma={FFmpeg.Inv(sigma, "0.##")}:sigmaV={FFmpeg.Inv(sigma * k, "0.##")},scale={w}:{h}:flags=area";
+    }
+
     private static int BlurSeed() => System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue);
 
     internal static void AddInputAndGraph(List<string> args, ConvertRequest req, string tail, bool mapAudio)
@@ -749,11 +778,7 @@ public static class VideoConverter
             {
                 var b = blurs[i];
                 string en = $"enable='between(t,{FFmpeg.Inv(b.Start, "0.000")},{FFmpeg.Inv(b.End, "0.000")})'";
-                // pikseloza: zmniejszenie (średnia bloku) → szum na średnich (losowy przy każdej konwersji) → powiększenie bez wygładzania → rozmycie
-                int cw = Math.Max(1, (int)Math.Ceiling(b.W / (double)b.Block)), ch = Math.Max(1, (int)Math.Ceiling(b.H / (double)b.Block));
-                fc.Append($"{prev}split[bm{i}][bs{i}];[bs{i}]crop={b.W}:{b.H}:{b.X}:{b.Y},scale={cw}:{ch}:flags=area,noise=c0s=14:c0f=u:all_seed={BlurSeed()}," +
-                          $"scale={b.W}:{b.H}:flags=neighbor,gblur=sigma={FFmpeg.Inv(b.Sigma, "0.##")}[bb{i}];" +
-                          $"[bm{i}][bb{i}]overlay={b.X}:{b.Y}:{en}[bo{i}];");
+                fc.Append(BlurFragment(b, i, prev, en, BlurSeed()));
                 prev = $"[bo{i}]";
             }
             for (int i = 0; i < overlays.Count; i++)

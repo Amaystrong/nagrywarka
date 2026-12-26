@@ -16,10 +16,15 @@ public sealed class InputLog : IDisposable
     public sealed record Click(double Clock, double X, double Y, int Button);
     public sealed record CursorSample(double Clock, double X, double Y, bool Visible, double Scale);
     public sealed record KeyPress(double Clock, string Text);
+    /// <summary>2.1.1: systemowy kursor w nagraniu okna (Shape = numer w <see cref="Shapes"/>, −1 / Visible=false = nie rysować).</summary>
+    public sealed record SysCursor(double Clock, double X, double Y, bool Visible, int Shape, double Scale);
 
     private readonly CaptureRegion _region;
     private readonly int _outW, _outH;
-    private readonly bool _cursor, _keys;
+    private readonly bool _cursor, _keys, _sysCursor;
+    private readonly List<SysCursor> _sys = new();
+    public CursorShapes Shapes { get; } = new();
+    public IReadOnlyList<SysCursor> SystemCursor { get { lock (_lock) return _sys.ToList(); } }
     private readonly AppSettings _settings;
     private readonly object _lock = new();
     private readonly List<Click> _clicks = new();
@@ -47,6 +52,8 @@ public sealed class InputLog : IDisposable
         _settings = settings;
         _cursor = cursorAndKeys && settings.EffectCursor;
         _keys = cursorAndKeys && settings.EffectKeys;
+        // 2.1.1: nagranie okna jest bez kursora Windows (rysowałby się też nad zasłaniającymi oknami) – kursor dorysowujemy sami
+        _sysCursor = region.IsWindow && settings.ShowCursor;
     }
 
     public void Start()
@@ -66,7 +73,7 @@ public sealed class InputLog : IDisposable
         }) { IsBackground = true, Name = "kliknięcia", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
         ready.Wait(2000);
-        if (_cursor)
+        if (_cursor || _sysCursor)
         {
             int period = Math.Max(8, 1000 / Math.Clamp(_settings.RecordFps, 5, 120));
             _cursorTimer = new Timer(_ => SampleCursor(), null, 0, period);
@@ -142,7 +149,9 @@ public sealed class InputLog : IDisposable
             bool down = msg is 0x0100 or 0x0104, up = msg is 0x0101 or 0x0105;
             int vk = (int)k.vkCode;
             bool modifier = vk is 0x10 or 0xA0 or 0xA1 or 0x11 or 0xA2 or 0xA3 or 0x12 or 0xA4 or 0xA5 or 0x5B or 0x5C;
-            if (!modifier)
+            // 2.1.1: nagrywanie okna – tylko klawisze wpisywane W TYM oknie (nie w innych programach: prywatność)
+            if (!modifier && !KeyGoesToTarget()) { if (up) _held.Remove(vk); }
+            else if (!modifier)
             {
                 if (up) _held.Remove(vk);
                 else if (down && _held.Add(vk))
@@ -154,6 +163,21 @@ public sealed class InputLog : IDisposable
         }
         return CallNextHookEx(_keyHook, code, wParam, lParam);
     }
+
+    /// <summary>Do testów: okno „na pierwszym planie” zamiast prawdziwego (null = prawdziwe).</summary>
+    internal static Func<IntPtr>? TestForeground;
+
+    private bool KeyGoesToTarget()
+    {
+        if (!_region.IsWindow) return true;
+        var fg = TestForeground?.Invoke() ?? GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        if (fg == _region.Window) return true;
+        // okno potomne nagrywanego okna tak; jego osobne okna dialogowe nie (nie ma ich w nagraniu)
+        return GetAncestor(fg, 2 /* GA_ROOT */) == _region.Window;
+    }
+
+    internal bool TestKeyHookAccepts() => KeyGoesToTarget();
 
     private double _lastX = double.NaN, _lastY = double.NaN;
     private bool _lastVisible;
@@ -168,11 +192,26 @@ public sealed class InputLog : IDisposable
         var p = shown ? Map(ci.pt.X, ci.pt.Y) : null;
         bool visible = p != null;
         double x = p?.X ?? _lastX, y = p?.Y ?? _lastY;
+        if (_sysCursor)
+        {
+            int shape = visible ? Shapes.IdFor(ci.hCursor) : -1;
+            bool sv = visible && shape >= 0;
+            if (sv != _sysLastVisible || shape != _sysLastShape || (sv && (x != _sysLastX || y != _sysLastY)))
+            {
+                _sysLastVisible = sv; _sysLastShape = shape; _sysLastX = x; _sysLastY = y;
+                lock (_lock) _sys.Add(new SysCursor(clock, x, y, sv, shape, p?.Scale ?? 1));
+            }
+        }
+        if (!_cursor) return;
         if (visible == _lastVisible && (!visible || (x == _lastX && y == _lastY))) return;
         _lastVisible = visible; _lastX = x; _lastY = y;
         double scale = (p?.Scale ?? 1) * MonitorScale(ci.pt.X, ci.pt.Y);
         lock (_lock) _cursorSamples.Add(new CursorSample(clock, x, y, visible, scale));
     }
+
+    private double _sysLastX = double.NaN, _sysLastY = double.NaN;
+    private bool _sysLastVisible;
+    private int _sysLastShape = -2;
 
     private static double MonitorScale(int x, int y)
     {
@@ -241,6 +280,7 @@ public sealed class InputLog : IDisposable
     [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO ci);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT p, uint flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr mon, int type, out uint dpiX, out uint dpiY);
@@ -256,6 +296,12 @@ public sealed class InputLog : IDisposable
     {
         var p = Map(sx, sy);
         lock (_lock) _cursorSamples.Add(new CursorSample(AudioHub.Clock.Elapsed.TotalSeconds, p?.X ?? 0, p?.Y ?? 0, p != null, p?.Scale ?? 1));
+    }
+    /// <summary>Do testów: pozycja kursora systemowego (współrzędne ekranu) z kształtem z <see cref="Shapes"/>.</summary>
+    internal void TestSysCursor(int sx, int sy, int shape)
+    {
+        var p = Map(sx, sy);
+        lock (_lock) _sys.Add(new SysCursor(AudioHub.Clock.Elapsed.TotalSeconds, p?.X ?? 0, p?.Y ?? 0, p != null, shape, p?.Scale ?? 1));
     }
     internal void TestKey(string text) { lock (_lock) _keyPresses.Add(new KeyPress(AudioHub.Clock.Elapsed.TotalSeconds, text)); }
 #endif

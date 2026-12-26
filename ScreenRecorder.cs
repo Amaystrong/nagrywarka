@@ -66,7 +66,7 @@ public sealed class ScreenRecorder : IDisposable
     public async Task StartAsync()
     {
         // 1) Dźwięk startuje pierwszy; nadmiar z początku jest potem obcinany (wyrównanie do końca nagrania).
-        if (_settings.RecordSystemAudio) TryStartAudio(() => AudioRecorder.SystemAudioFor(Path.Combine(_sessionDir, "system.wav"), _settings.SystemAudioApp, m => Nagrywarka.Log.Write("nagrywanie: " + m)));
+        if (_settings.RecordSystemAudio) TryStartAudio(() => AudioRecorder.SystemAudioFor(Path.Combine(_sessionDir, "system.wav"), AudioAppFor(_region, _settings), m => Nagrywarka.Log.Write("nagrywanie: " + m)));
         if (_settings.RecordMicrophone) TryStartAudio(() => AudioRecorder.Microphone(Path.Combine(_sessionDir, "mikrofon.wav")));
 
         // 2) Obraz: próbujemy kolejnych metod, aż któraś zacznie dostarczać klatki.
@@ -101,6 +101,24 @@ public sealed class ScreenRecorder : IDisposable
         if (window)
             throw new InvalidOperationException(WindowFailureMessage(_region) + "\n\nSzczegóły:\n" + string.Join("\n", _log.TakeLast(6)));
         throw new InvalidOperationException("Nie udało się uruchomić nagrywania żadną metodą.\n\n" + string.Join("\n", _log.TakeLast(12)));
+    }
+
+    /// <summary>
+    /// 2.1.1: skąd dźwięk komputera. Nagrywanie okna – domyślnie tylko aplikacja tego okna (z procesami potomnymi, np. kartami
+    /// przeglądarki), „Cały komputer” do wyboru na pasku (S). Obszar / ekran – jak w ustawieniach (cały komputer albo wybrana aplikacja).
+    /// </summary>
+    internal static string AudioAppFor(CaptureRegion r, AppSettings s)
+    {
+        if (!r.IsWindow) return s.SystemAudioApp;
+        if (s.WindowAudioWholeComputer) return "";
+        var proc = WindowTarget.Refresh(r.Window)?.ProcessName ?? "";
+        // okna aplikacji ze Sklepu mają proces-ramkę – jej dźwięk to nie dźwięk aplikacji; wtedy cały komputer
+        if (proc.Length == 0 || proc.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || !ProcessLoopbackCapture.Supported)
+        {
+            Nagrywarka.Log.Write($"nagrywanie okna: dźwięku aplikacji „{(proc.Length == 0 ? "?" : proc)}” nie da się nagrać osobno – nagrywam cały komputer");
+            return "";
+        }
+        return proc;
     }
 
     /// <summary>Zrozumiały komunikat, gdy okna nie da się nagrać.</summary>
@@ -150,7 +168,9 @@ public sealed class ScreenRecorder : IDisposable
             var now = WindowTarget.Refresh(r.Window);
             int cw = now?.ClientWidth ?? r.Width, ch = now?.ClientHeight ?? r.Height;
             OutputSize = (Math.Max(2, cw & ~1), Math.Max(2, ch & ~1));
-            var grab = $"gfxcapture=hwnd={(ulong)r.Window.ToInt64()}:max_framerate={fps}:capture_cursor={mouse}:capture_border=0" +
+            // 2.1.1: bez kursora Windows – rysowałby się także nad oknami, które zasłaniają nagrywane okno. Kursor dorysowuje
+            // EffectsBurner po zatrzymaniu, tylko tam, gdzie był nad widoczną częścią okna (InputLog.SystemCursor).
+            var grab = $"gfxcapture=hwnd={(ulong)r.Window.ToInt64()}:max_framerate={fps}:capture_cursor=0:capture_border=0" +
                        $":crop_right={cw & 1}:crop_bottom={ch & 1}:resize_mode=scale_aspect:scale_mode=bicubic";
             switch (s)
             {

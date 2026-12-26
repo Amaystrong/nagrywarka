@@ -38,7 +38,7 @@ public static class RegionSelector
         _windowMode = on;
         _hover = _picked = null;
         if (on) RefreshWindowList();
-        foreach (var w in _active ?? new()) w.ModeChanged();
+        foreach (var w in _active ?? new()) { w.ModeChanged(); w.UpdateAudioButtons(); }
         _windowModeChanged?.Invoke(on);
     }
 
@@ -122,7 +122,14 @@ public static class RegionSelector
 #endif
 
     private static void ToggleAudio(bool microphone) =>
-        Toggle(s => { if (microphone) s.RecordMicrophone = !s.RecordMicrophone; else s.RecordSystemAudio = !s.RecordSystemAudio; });
+        Toggle(s =>
+        {
+            if (microphone) { s.RecordMicrophone = !s.RecordMicrophone; return; }
+            // nagrywanie okna: aplikacja okna → cały komputer → wył. → aplikacja okna
+            if (_windowMode && s.RecordSystemAudio && !s.WindowAudioWholeComputer) { s.WindowAudioWholeComputer = true; return; }
+            s.RecordSystemAudio = !s.RecordSystemAudio;
+            s.WindowAudioWholeComputer = false;
+        });
 
     /// <summary>
     /// Przełącza opcję TYLKO dla tego nagrania (_settings to kopia – domyślne ustawienia z okna głównego się nie zmieniają)
@@ -503,7 +510,13 @@ public static class RegionSelector
         {
             if (_settings == null) return;
             const string suffix = "  (tylko to nagranie)";
-            _sysAudioBtn?.Set("", _settings.RecordSystemAudio, $"Dźwięk systemowy: {(_settings.RecordSystemAudio ? (_settings.SystemAudioApp.Length > 0 && ProcessLoopbackCapture.Supported ? $"wł. – tylko {_settings.SystemAudioApp}" : "wł.") : "wył.")}{suffix}  ·  S");
+            // 2.1.1: nagrywanie okna – domyślnie dźwięk samej aplikacji okna; S: aplikacja → cały komputer → wył.
+            if (_windowMode && _settings.RecordSystemAudio)
+                _sysAudioBtn?.Set(_settings.WindowAudioWholeComputer ? "\uE7F4" : "\uE767", true, _settings.WindowAudioWholeComputer
+                    ? $"Dźwięk: cały komputer{suffix}  ·  S – wyłącz"
+                    : $"Dźwięk: tylko aplikacja nagrywanego okna{suffix}  ·  S – cały komputer");
+            else
+                _sysAudioBtn?.Set("", _settings.RecordSystemAudio, $"Dźwięk systemowy: {(_settings.RecordSystemAudio ? (_settings.SystemAudioApp.Length > 0 && ProcessLoopbackCapture.Supported ? $"wł. – tylko {_settings.SystemAudioApp}" : "wł.") : "wył.")}{suffix}  ·  S");
             _micBtn?.Set("", _settings.RecordMicrophone, $"Mikrofon: {(_settings.RecordMicrophone ? "wł." : "wył.")}{suffix}  ·  M");
             _cursorBtn?.Set("", _settings.EffectCursor, $"Podświetlenie kursora: {(_settings.EffectCursor ? "wł." : "wył.")}{suffix}");
             _clicksBtn?.Set("", _settings.EffectClicks, $"Efekt kliknięć: {(_settings.EffectClicks ? "wł." : "wył.")}{suffix}");
