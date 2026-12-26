@@ -191,6 +191,8 @@ FIL=$FIL,drawbox,drawtext,dynaudnorm,fade,format,fps,framerate,gblur,geq,gfxcapt
 FIL=$FIL,loop,metadata,mix,noise,normalize,null,nullsink,overlay,pad,palettegen,paletteuse,pan,perspective,qp,realtime,rotate,scale
 FIL=$FIL,segment,select,sendcmd,setdar,setparams,setpts,setsar,showinfo,signalstats,silencedetect,sine,split,ssim,testsrc2,tpad
 FIL=$FIL,transpose,trim,vflip,volume,volumedetect
+# 2.1.0: wycinanie fragmentu ze środka (łączenia bez trzasku: afade/acrossfade, wybór klatek: select/aselect)
+FIL=$FIL,aselect,afade,acrossfade
 
 krok "FFmpeg: configure"
 sed -i 's/-lgcc_s//g' "$PREFIX/lib/pkgconfig/"*.pc
