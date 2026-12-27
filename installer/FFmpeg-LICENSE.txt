@@ -20,6 +20,8 @@ Dokładne źródła (adresy, wersje, sumy SHA-256) i ustawienia kompilacji: ffmp
 Przepis kompilacji (skrypt i lista źródeł): ffmpeg\LICENCJE\zbuduj.sh, ffmpeg\LICENCJE\zrodla.txt
 oraz folder ffmpeg-lekki w repozytorium https://github.com/Amaystrong/nagrywarka
 Kod źródłowy FFmpeg: https://github.com/FFmpeg/FFmpeg
+Komplet źródeł dokładnie tej kompilacji (FFmpeg i wszystkie biblioteki): plik zrodla-ffmpeg-lekki.tar dołączony
+do wydania na https://github.com/Amaystrong/nagrywarka/releases (od wersji 2.2.1)
 
 FFmpeg jest uruchamiany jako osobny program.
 

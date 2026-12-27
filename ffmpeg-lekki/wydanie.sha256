@@ -1,0 +1,12 @@
+# Lekki FFmpeg w instalatorze – przebieg 51890677276 workflow ffmpeg-lekki.yml (commit 5f74a9c gałęzi ffmpeg-lekki).
+# Te same pliki co w zainstalowanej i przetestowanej wersji 2.2.1. Format: sha256  nazwa
+edb77612a36e491a6fe348242dc887272526f38ad456e31a502a2d9fae76c042  ffmpeg.exe
+114110ba5965e42cdd9158482ce0e24938e207f6d1ae0ef2857a4af8881ef0d8  ffprobe.exe
+c5a3e6168f85b970fb2c8e905b76bc08a064cb60522a197b787130d15c87bc64  avcodec-63.dll
+c849298f32b612ef104ed175f484b7557bcedcbd07dbf6a0acb7b20d56eff87e  avdevice-63.dll
+717ecc8a4da4bec82beeb97d4689274892a53df46a846feb0fe95327288c2801  avfilter-12.dll
+d77dc9851ba0b2f1d62c3ebfc9aae5bd90595acba3e0be27126e34526690fcdb  avformat-63.dll
+bb2c087a68d1ec8a1d388ee081b87c3bfa901ea4cfe6ca82dd71dc4c23faa857  avutil-61.dll
+dae302d5a69bcf4bee60163f7be94dee8495659c444d802d5f96724d6bacd41e  swresample-7.dll
+a61625805eff983b82f1945d48d3388122fc72d4a7a525527752b6dba1479a37  swscale-10.dll
+1d3721e4f94d6529d4626793eb0bd6353b03f94f8a4e3086788d0ad099f59644  zrodla-ffmpeg-lekki.tar

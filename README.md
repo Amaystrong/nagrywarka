@@ -5,6 +5,11 @@
 Nagrywanie fragmentu ekranu jak w Narzędziu Wycinanie + przycinanie + automatyczna konwersja
 pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (Ctrl+V w czacie).
 
+**Co potrafi (2.2.1):** nagrywanie obszaru, całego monitora albo jednego okna · dźwięk komputera, jednej aplikacji
+i mikrofonu (osobne ścieżki, odszumianie) · nagrywanie bez odsłuchu wybranej aplikacji i wskaźnik dźwięku na pasku ·
+nagrywanie samego dźwięku i powtórka ostatnich sekund · edytor: przycinanie, wycinanie ze środka, rysunki i tekst,
+rozmycie, przybliżenie · konwersja pod limit, GIF/WebP · ukrywanie powiadomień Windows na czas nagrania (domyślnie wyłączone).
+
 | Edytor | Okno główne |
 |---|---|
 | ![Edytor](screens/edytor.png) | ![Okno główne](screens/okno-glowne.png) |
@@ -51,7 +56,7 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    wyłącznym – wtedy program mówi, co zrobić (tryb okna bez ramki albo zaznaczenie obszaru). Tryb jest zapamiętywany.
    2.1.1: dźwięk domyślnie tylko z aplikacji nagrywanego okna (S na pasku: aplikacja → cały komputer → wył.). Kursor jest
    dorysowywany po zatrzymaniu tylko tam, gdzie był nad widoczną częścią okna („Dodaję kursor…”), a klawisze – tylko wpisywane
-   w tym oknie. Przeglądarki (np. Firefox, Chrome) i część programów przestają się rysować, gdy ich okno jest całkiem zasłonięte –
+   w tym oknie. Przeglądarki (np. Firefox, Chrome) i część programów mogą przestać się rysować, gdy ich okno jest całkiem zasłonięte –
    obraz wtedy stoi; pasek nagrywania o tym mówi („zostaw na wierzchu choć skrawek okna”).
    2.2.0: na pasku nagrywania (także samego dźwięku) przy każdym źródle mały wskaźnik poziomu: gra / szara „cisza” (zwykła cisza,
    bez alarmu) / czerwone „nie nagrywa” (aplikacja zamknięta, urządzenie odłączone, błąd) / przekreślony głośnik (dźwięk wyłączony).
