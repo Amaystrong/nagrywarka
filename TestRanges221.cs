@@ -13,9 +13,45 @@ public partial class App
     private bool RunRanges221TestMode(StartupEventArgs e)
     {
         int i = Array.FindIndex(e.Args, a => a.Equals("--test-zakresy221", StringComparison.OrdinalIgnoreCase));
-        if (i < 0 || i + 1 >= e.Args.Length) return false;
-        _ = Ranges221TestAsync(e.Args[i + 1]);
-        return true;
+        if (i >= 0 && i + 1 < e.Args.Length) { _ = Ranges221TestAsync(e.Args[i + 1]); return true; }
+        int u = Array.FindIndex(e.Args, a => a.Equals("--test-ustawienia176", StringComparison.OrdinalIgnoreCase));
+        if (u >= 0 && u + 2 < e.Args.Length) { Settings176Test(e.Args[u + 1], e.Args[u + 2]); return true; }
+        return false;
+    }
+
+    /// <summary>--test-ustawienia176 "folder" "settings.json z 1.7.6" – kopia pliku do testowego folderu danych, wczytanie przez 2.2.1,
+    /// każda stara wartość musi zostać ta sama, także po zapisie.</summary>
+    private void Settings176Test(string dir, string oldFile)
+    {
+        Directory.CreateDirectory(dir);
+        var L = TestLog(dir, "test-ustawienia176.txt");
+        int ok = 0, bad = 0;
+        void Check(bool c, string what) { if (c) ok++; else bad++; L((c ? "OK   " : "BŁĄD ") + what); }
+        try
+        {
+            File.Copy(oldFile, AppSettings.FilePath, true);
+            L("     plik testowy: " + AppSettings.FilePath);
+            var old = System.Text.Json.JsonDocument.Parse(File.ReadAllText(oldFile)).RootElement;
+            var loaded = AppSettings.Load();
+            var now = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(loaded)).RootElement;
+            var diff = new List<string>();
+            foreach (var pr in old.EnumerateObject())
+            {
+                if (!now.TryGetProperty(pr.Name, out var v)) { diff.Add(pr.Name + " (brak)"); continue; }
+                if (v.GetRawText() != pr.Value.GetRawText()) diff.Add($"{pr.Name}: {pr.Value.GetRawText()} → {v.GetRawText()}");
+            }
+            Check(diff.Count == 0, $"ustawienia 1.7.6 wczytane bez zmian ({old.EnumerateObject().Count()} wartości)" + (diff.Count > 0 ? ": " + string.Join("; ", diff) : ""));
+            loaded.Save();
+            var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(AppSettings.FilePath)).RootElement;
+            int same = old.EnumerateObject().Count(pr => saved.TryGetProperty(pr.Name, out var v) && v.GetRawText() == pr.Value.GetRawText());
+            Check(same == old.EnumerateObject().Count(), $"po zapisie przez 2.2.1 stare wartości zostają ({same}/{old.EnumerateObject().Count()})");
+            var fresh = new AppSettings();
+            Check(loaded.HideNotificationsWhileRecording == fresh.HideNotificationsWhileRecording, $"nowe opcje mają wartości domyślne (ukrywanie powiadomień: {loaded.HideNotificationsWhileRecording})");
+            File.Delete(AppSettings.FilePath);
+        }
+        catch (Exception ex) { bad++; L("WYJĄTEK " + ex); }
+        L($"WYNIK: {ok} OK, {bad} błędów");
+        Shutdown(bad == 0 ? 0 : 1);
     }
 
     private async Task Ranges221TestAsync(string dir)
