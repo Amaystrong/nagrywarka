@@ -61,6 +61,9 @@ pod limit Discorda / Messengera (albo własny limit) + plik od razu w schowku (C
    start programu (albo chwilę po tym, jak aplikacja znowu zagra). Gdy sam zmienisz głośność lub wyciszenie tej aplikacji,
    zostaje Twój wybór i odsłuch wraca. Przy „Cały komputer” niedostępne (ściszyłoby też grę). Powtórka w tym czasie
    tej aplikacji nie słyszy. Przełączenie daje w nagraniu krótką przerwę (ok. 0,3 s przy włączeniu, 0,05 s przy wyłączeniu).
+   2.2.1: aplikacja zamknięta w trakcie „bez odsłuchu” nie zostaje cicha przy następnym uruchomieniu (głośność wraca, gdy znowu
+   zagra); w edytorze przesuwanie uchwytu przycinania przy rysunku na całą długość nie pokazuje już błędu „cannot be greater than”
+   (to samo zabezpieczenie we wszystkich miejscach liczących zakres: ścieżki rysunków i zbliżeń, kadrowanie, zaznaczanie obszaru).
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.

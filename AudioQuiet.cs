@@ -113,7 +113,7 @@ public sealed class AppSilencer : IDisposable
             _active = false;
             Interlocked.Decrement(ref ActiveCount);
             lock (All) All.Remove(this);
-            int restored = 0, left = 0, kept = 0;
+            int restored = 0, left = 0, kept = 0, gone = 0;
             var done = new List<Entry>();
             // każdy proces aplikacji ma własną głośność sesji; Windows pamięta ostatnią ustawioną dla aplikacji
             // i daje ją następnemu procesowi – dlatego każda sesja wraca do swojej starej głośności
@@ -121,6 +121,9 @@ public sealed class AppSilencer : IDisposable
             {
                 var e = m.Entry;
                 if (inst == keepInstance) { done.Add(e); kept++; continue; }
+                // 2.2.1: proces aplikacji już zamknięty – jego sesja jeszcze wisi na liście, ale zmiana jej głośności nic nie daje
+                // (Windows zapamiętał ściszenie dla następnego uruchomienia) – wpis zostaje, przywróci obserwator, gdy aplikacja znowu zagra
+                if (!Live(m.Session)) { gone++; continue; }
                 try
                 {
                     var v = m.Session.SimpleAudioVolume;
@@ -134,7 +137,7 @@ public sealed class AppSilencer : IDisposable
             _managed.Clear();
             RemoveEntries(_marker, done);
             if (ReadEntries(_marker).Count == 0) try { if (_runOnce != null) SetRunOnce(null); } catch { }
-            LastAction = $"bez odsłuchu wyłączone: {_name} – przywrócone {restored}" + (left + kept > 0 ? $", zmienione przez użytkownika {left + kept}" : "");
+            LastAction = $"bez odsłuchu wyłączone: {_name} – przywrócone {restored}" + (left + kept > 0 ? $", zmienione przez użytkownika {left + kept}" : "") + (gone > 0 ? $", aplikacja zamknięta – czeka na ponowne uruchomienie {gone}" : "");
         }
     }
 
@@ -261,6 +264,18 @@ public sealed class AppSilencer : IDisposable
 
     // ---------- pomocnicze ----------
 
+    /// <summary>Sesja żywego procesu (sesje zamkniętych procesów zostają chwilę na liście jako „wygasłe”).</summary>
+    internal static bool Live(AudioSessionControl s)
+    {
+        try
+        {
+            if (s.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateExpired) return false;
+            int pid = (int)s.GetProcessID;
+            return pid == 0 || AppAudio.IsAlive(pid);
+        }
+        catch { return false; }
+    }
+
     internal static bool Near(float a, float b) => Math.Abs(a - b) <= Math.Max(1e-7f, Math.Abs(b) * 0.02f);
 
     private static IEnumerable<AudioSessionControl> AllSessions()
@@ -276,7 +291,7 @@ public sealed class AppSilencer : IDisposable
                     var mgr = dev.AudioSessionManager;
                     mgr.RefreshSessions();
                     var ss = mgr.Sessions;
-                    for (int i = 0; i < ss.Count; i++) list.Add(ss[i]);
+                    for (int i = 0; i < ss.Count; i++) if (Live(ss[i])) list.Add(ss[i]);
                 }
                 catch { }
             }

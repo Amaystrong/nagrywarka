@@ -79,7 +79,7 @@ public partial class App
         string marker = Path.Combine(dir, "glosnosc-przywroc.json");
         try { File.Delete(marker); } catch { }
         // pomocnik jako osobna aplikacja (inna nazwa pliku = inna aplikacja dla Windows, własne drzewo procesów)
-        string helperExe = Path.Combine(AppContext.BaseDirectory, "Pomocnik.exe");
+        string helperExe = Path.Combine(AppContext.BaseDirectory, "NagrywarkaTestTon.exe");
         File.Copy(Environment.ProcessPath!, helperExe, true);
         string trigger = Path.Combine(dir, "start-dziecko");
         try { File.Delete(trigger); } catch { }
@@ -274,7 +274,7 @@ public partial class App
             {
                 SoundBar.TestOffscreen = true;
                 var wav2 = Path.Combine(dir, "pasek.wav");
-                var appRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("Pomocnik") { TestPid = h1.Id }, wav2, "test", AudioTracks.System, "Pomocnik");
+                var appRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("NagrywarkaTestTon") { TestPid = h1.Id }, wav2, "test", AudioTracks.System, "NagrywarkaTestTon");
                 appRec.Start();
                 var clock = Stopwatch.StartNew();
                 var bar = new SoundBar(() => clock.Elapsed, "test");
@@ -298,7 +298,7 @@ public partial class App
                 panel.Dispose(); // Stop w trakcie „bez odsłuchu”
                 Check(Math.Abs(GetVol(h1.Id) - 1) < 1e-4, "zatrzymanie nagrania w trakcie „bez odsłuchu”: głośność wraca");
                 // cały komputer: przełącznik wyłączony z wyjaśnieniem
-                var sysRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("Pomocnik") { TestPid = h1.Id }, Path.Combine(dir, "pasek2.wav"), "test", AudioTracks.System);
+                var sysRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("NagrywarkaTestTon") { TestPid = h1.Id }, Path.Combine(dir, "pasek2.wav"), "test", AudioTracks.System);
                 var p2 = new AudioPanel(new[] { sysRec }, false, false);
                 Check(p2.TestQuietButton is { IsEnabled: false } && p2.TestQuietButton.ToolTip?.ToString()?.Contains("Cały komputer") == true, $"cały komputer: przełącznik wyłączony – {p2.TestQuietButton?.ToolTip}");
                 var p3 = new AudioPanel(Array.Empty<AudioRecorder>(), true, false);
@@ -315,7 +315,7 @@ public partial class App
             await Task.Delay(300);
             killer.Kill(); killer.WaitForExit(3000);
             try { File.Delete(marker + ".gotowe"); } catch { }
-            var closeRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("Pomocnik"), Path.Combine(dir, "zamkniete.wav"), "test", AudioTracks.System, "Pomocnik");
+            var closeRec = AudioRecorder.FromCapture(new ProcessLoopbackCapture("NagrywarkaTestTon"), Path.Combine(dir, "zamkniete.wav"), "test", AudioTracks.System, "NagrywarkaTestTon");
             closeRec.Start();
             await Task.Delay(800);
             foreach (var p in new[] { h2, h1 }) { try { p.Kill(); p.WaitForExit(3000); } catch { } }

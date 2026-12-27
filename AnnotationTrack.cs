@@ -112,11 +112,11 @@ public sealed class AnnotationTrack : FrameworkElement
         double t = T(p.X);
         switch (_drag)
         {
-            case Drag.Start: _target.Start = Math.Clamp(t, 0, _target.End - MinLen); break;
-            case Drag.End: _target.End = Math.Clamp(t, _target.Start + MinLen, _duration); break;
+            case Drag.Start: _target.Start = Ranges.ClampLow(t, 0, _target.End - MinLen); break;
+            case Drag.End: _target.End = Ranges.ClampHigh(t, _target.Start + MinLen, _duration); break;
             case Drag.Move:
                 double len = _origEnd - _origStart;
-                double s = Math.Clamp(_origStart + (t - _downT), 0, _duration - len);
+                double s = Ranges.ClampLow(_origStart + (t - _downT), 0, _duration - len);
                 _target.Start = s;
                 _target.End = s + len;
                 break;

@@ -126,8 +126,8 @@ public sealed class ZoomTrack : FrameworkElement
         double hi = Items.Where(o => o != _target && o.Start >= _origEnd - 1e-6).Select(o => o.Start).DefaultIfEmpty(_duration).Min();
         switch (_drag)
         {
-            case Drag.Start: _target.Start = Math.Clamp(t, lo, _target.End - MinLen); break;
-            case Drag.End: _target.End = Math.Clamp(t, _target.Start + MinLen, hi); break;
+            case Drag.Start: _target.Start = Ranges.ClampLow(t, lo, _target.End - MinLen); break;
+            case Drag.End: _target.End = Ranges.ClampHigh(t, _target.Start + MinLen, hi); break;
             case Drag.Move:
                 double len = _origEnd - _origStart;
                 double s = Math.Clamp(_origStart + (t - _downT), lo, Math.Max(lo, hi - len));
@@ -180,7 +180,7 @@ public sealed class ZoomLayer : FrameworkElement
         var f = FrameRect;
         var path = new ZoomPath(new[] { Block }, f);
         double t = Time > Block.Start + ZoomPath.Ramp && Time < Block.End - ZoomPath.Ramp ? Time
-            : Block.Focus.Count > 0 ? Math.Clamp(Block.Focus[0].T, Block.Start + ZoomPath.Ramp, Block.End - ZoomPath.Ramp) : (Block.Start + Block.End) / 2;
+            : Block.Focus.Count > 0 ? (Block.End - Block.Start > 2 * ZoomPath.Ramp ? Math.Clamp(Block.Focus[0].T, Block.Start + ZoomPath.Ramp, Block.End - ZoomPath.Ramp) : (Block.Start + Block.End) / 2) : (Block.Start + Block.End) / 2;
         var v = path.At(t);
         return new Rect(f.X + v.X, f.Y + v.Y, v.W, v.W * f.Height / f.Width);
     }

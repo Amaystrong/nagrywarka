@@ -29,7 +29,7 @@ public partial class EditorWindow
             {
                 Annotations.Select(null);
                 // zaznaczony blok poza bieżącym czasem → przewiń do jego środka (widać, gdzie przybliża)
-                var mid = b.Focus.Count > 0 ? Math.Clamp(b.Focus[0].T, b.Start, b.End) : (b.Start + b.End) / 2;
+                var mid = b.Focus.Count > 0 ? Ranges.ClampLow(b.Focus[0].T, b.Start, b.End) : (b.Start + b.End) / 2;
                 if (Timeline.Position < b.Start || Timeline.Position > b.End) { PausePlayback(); SeekTo(mid); }
             }
             SyncZoomEdit();

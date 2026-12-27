@@ -143,8 +143,8 @@ public readonly record struct BlurSpec(int X, int Y, int W, int H, int Block, do
         var r = new Rect(a.P1, a.P2);
         int x = Math.Clamp((int)Math.Floor(r.X), 0, Math.Max(0, (int)video.Width - 2)) & ~1;
         int y = Math.Clamp((int)Math.Floor(r.Y), 0, Math.Max(0, (int)video.Height - 2)) & ~1;
-        int w = Math.Clamp((int)Math.Ceiling(r.Right) - x, 2, (int)video.Width - x) & ~1;
-        int h = Math.Clamp((int)Math.Ceiling(r.Bottom) - y, 2, (int)video.Height - y) & ~1;
+        int w = Math.Clamp((int)Math.Ceiling(r.Right) - x, 2, Math.Max(2, (int)video.Width - x)) & ~1;
+        int h = Math.Clamp((int)Math.Ceiling(r.Bottom) - y, 2, Math.Max(2, (int)video.Height - y)) & ~1;
         int block = BlockFor(w, h, video.Height);
         return new BlurSpec(x, y, Math.Max(2, w), Math.Max(2, h), block, block * 0.75);
     }

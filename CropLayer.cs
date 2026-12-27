@@ -140,7 +140,7 @@ public sealed class CropLayer : FrameworkElement
             case Mode.Move:
             {
                 var d = v - _down;
-                double x = Math.Clamp(r.X + d.X, 0, VideoSize.Width - r.Width), y = Math.Clamp(r.Y + d.Y, 0, VideoSize.Height - r.Height);
+                double x = Ranges.ClampLow(r.X + d.X, 0, VideoSize.Width - r.Width), y = Ranges.ClampLow(r.Y + d.Y, 0, VideoSize.Height - r.Height);
                 Crop = new Rect(x, y, r.Width, r.Height);
                 break;
             }

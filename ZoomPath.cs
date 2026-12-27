@@ -59,7 +59,7 @@ public sealed class ZoomPath
             View Target(ZoomFocus f)
             {
                 double w = _fw / level, h = _fh / level;
-                double x = Math.Clamp(f.X - frame.X - w / 2, 0, _fw - w), y = Math.Clamp(f.Y - frame.Y - h / 2, 0, _fh - h);
+                double x = Ranges.ClampLow(f.X - frame.X - w / 2, 0, _fw - w), y = Ranges.ClampLow(f.Y - frame.Y - h / 2, 0, _fh - h);
                 return new View(x, y, w);
             }
             var focus = b.Focus.Count > 0 ? b.Focus.OrderBy(f => f.T).ToList()

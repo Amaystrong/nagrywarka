@@ -61,11 +61,11 @@ public sealed class ProcessLoopbackCapture : IWaveIn
         {
             while (!_stop)
             {
-                int? pid = TestPid ?? AppAudio.FindRootProcess(ProcessName);
+                int? pid = TestPid is { } tp ? (AppAudio.IsAlive(tp) ? tp : null) : AppAudio.FindRootProcess(ProcessName);
                 if (pid == null)
                 {
                     Status?.Invoke($"{ProcessName}: nie działa – cisza, czekam na uruchomienie");
-                    WaitWithSilence(() => AppAudio.FindRootProcess(ProcessName) != null, 1000);
+                    WaitWithSilence(() => TestPid is { } t2 ? AppAudio.IsAlive(t2) : AppAudio.FindRootProcess(ProcessName) != null, 1000);
                     continue;
                 }
                 Status?.Invoke($"{ProcessName}: nagrywam (proces {pid})");

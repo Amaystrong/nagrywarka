@@ -738,10 +738,10 @@ public static class RegionSelector
         {
             const double min = 24;
             double l = r.Left, t = r.Top, rr = r.Right, b = r.Bottom;
-            if (z is Zone.W or Zone.NW or Zone.SW) l = Math.Clamp(l + dx, 0, rr - min);
-            if (z is Zone.E or Zone.NE or Zone.SE) rr = Math.Clamp(rr + dx, l + min, ActualWidth);
-            if (z is Zone.N or Zone.NW or Zone.NE) t = Math.Clamp(t + dy, 0, b - min);
-            if (z is Zone.S or Zone.SW or Zone.SE) b = Math.Clamp(b + dy, t + min, ActualHeight);
+            if (z is Zone.W or Zone.NW or Zone.SW) l = Ranges.ClampLow(l + dx, 0, rr - min);
+            if (z is Zone.E or Zone.NE or Zone.SE) rr = Ranges.ClampHigh(rr + dx, l + min, ActualWidth);
+            if (z is Zone.N or Zone.NW or Zone.NE) t = Ranges.ClampLow(t + dy, 0, b - min);
+            if (z is Zone.S or Zone.SW or Zone.SE) b = Ranges.ClampHigh(b + dy, t + min, ActualHeight);
             return new Rect(new Point(l, t), new Point(rr, b));
         }
 

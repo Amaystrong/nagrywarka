@@ -727,9 +727,10 @@ public partial class EditorWindow : Window
         bool changed = false;
         foreach (var a in _ann)
         {
-            double len = Math.Min(Math.Max(0.2, a.End - a.Start), re - rs);
-            double s = Math.Clamp(a.Start, rs, re - len);
-            double e = Math.Clamp(a.End, s + Math.Min(0.2, re - s), re);
+            var (s, e) = Ranges.FitToRange(a.Start, a.End, rs, re); // 2.2.1: bez wyjątku przy zaokrągleniu (min > max o 1e-15)
+#if DEBUG
+            if (TestOldClamp) (s, e) = OldFit(a.Start, a.End, rs, re);
+#endif
             if (Math.Abs(s - a.Start) > 0.0001 || Math.Abs(e - a.End) > 0.0001) { a.Start = s; a.End = e; changed = true; }
         }
         if (changed) { Annotations.Refresh(); AnnTrack.Refresh(); }
@@ -967,6 +968,20 @@ public partial class EditorWindow : Window
         using var fs = File.Create(path);
         enc.Save(fs);
     }
+
+    /// <summary>2.2.0 i starsze (do testu, że błąd jest odtworzony): Math.Clamp rzuca, gdy min &gt; max przez zaokrąglenie.</summary>
+    internal static bool TestOldClamp;
+    internal static (double S, double E) OldFit(double start, double end, double rs, double re)
+    {
+        double len = Math.Min(Math.Max(0.2, end - start), re - rs);
+        double s = Math.Clamp(start, rs, re - len);
+        double e = Math.Clamp(end, s + Math.Min(0.2, re - s), re);
+        return (s, e);
+    }
+    internal void TestAddSpan(double s, double e) { _ann.Add(new Annotation { Kind = AnnotationKind.Box, P1 = new Point(10, 10), P2 = new Point(200, 120), Start = s, End = e }); AnnotationsChanged(); }
+    internal void TestClearAnnotations() { _ann.Clear(); AnnotationsChanged(); }
+    internal List<(double S, double E)> TestAnnTimes => _ann.Select(a => (a.Start, a.End)).ToList();
+    internal (double S, double E) TestTrim => (Timeline.Start, Timeline.End);
 
     /// <summary>Do zrzutu ekranu: przykładowe rysunki.</summary>
     internal void TestAddAnnotations()

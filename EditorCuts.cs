@@ -169,6 +169,7 @@ public partial class EditorWindow
         _settings.IncludeAudio, _settings.Fps, _settings.MaxHeight, _settings.Speed, _settings.Window(_settings.Target),
         ExportAnnotations(), CurrentCrop(), CurrentMix(), null, ExportBlurs(), ExportZoom(), ExportCuts());
     internal void TestCtrlZ() => UndoAny();
+    internal void TestMarkCut() => MarkCut();
     /// <summary>Zamknięcie bez pytania „usunąć nagranie?” (okno dialogowe wzięłoby fokus).</summary>
     internal void TestCloseQuietly() { _saved = true; Close(); }
     internal void TestPlay() { if (!_playing) TogglePlay(); }

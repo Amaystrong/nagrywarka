@@ -67,14 +67,14 @@ public sealed class TrimSlider : Grid
 
         _startThumb.DragDelta += (_, e) =>
         {
-            _start = Math.Clamp(_start + e.HorizontalChange / Scale, 0, _end - MinLength);
+            _start = Ranges.ClampLow(_start + e.HorizontalChange / Scale, 0, _end - MinLength);
             Layout();
             RangeChanged?.Invoke();
             ScrubRequested?.Invoke(_start);
         };
         _endThumb.DragDelta += (_, e) =>
         {
-            _end = Math.Clamp(_end + e.HorizontalChange / Scale, _start + MinLength, _duration);
+            _end = Ranges.ClampHigh(_end + e.HorizontalChange / Scale, _start + MinLength, _duration);
             Layout();
             RangeChanged?.Invoke();
             ScrubRequested?.Invoke(_end);
@@ -142,8 +142,8 @@ public sealed class TrimSlider : Grid
         PlayheadDragged?.Invoke(t);
     }
 
-    public void SetStart(double t) { _start = Math.Clamp(t, 0, _end - MinLength); Layout(); RangeChanged?.Invoke(); }
-    public void SetEnd(double t) { _end = Math.Clamp(t, _start + MinLength, _duration); Layout(); RangeChanged?.Invoke(); }
+    public void SetStart(double t) { _start = Ranges.ClampLow(t, 0, _end - MinLength); Layout(); RangeChanged?.Invoke(); }
+    public void SetEnd(double t) { _end = Ranges.ClampHigh(t, _start + MinLength, _duration); Layout(); RangeChanged?.Invoke(); }
 
     // ---------- 2.1.0: wycięte fragmenty ----------
 

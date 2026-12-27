@@ -62,7 +62,7 @@ public sealed record CropRect(int X, int Y, int W, int H)
     public CropRect Normalized(int srcW, int srcH)
     {
         int x = Math.Clamp(X, 0, Math.Max(0, srcW - 2)) & ~1, y = Math.Clamp(Y, 0, Math.Max(0, srcH - 2)) & ~1;
-        int w = Math.Clamp(W, 2, srcW - x) & ~1, h = Math.Clamp(H, 2, srcH - y) & ~1;
+        int w = Math.Clamp(W, 2, Math.Max(2, srcW - x)) & ~1, h = Math.Clamp(H, 2, Math.Max(2, srcH - y)) & ~1;
         return new CropRect(x, y, w, h);
     }
     public string Filter => $"crop={W}:{H}:{X}:{Y}";
