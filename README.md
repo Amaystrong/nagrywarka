@@ -69,6 +69,9 @@ rozmycie, przybliżenie · konwersja pod limit, GIF/WebP · ukrywanie powiadomie
    2.2.1: aplikacja zamknięta w trakcie „bez odsłuchu” nie zostaje cicha przy następnym uruchomieniu (głośność wraca, gdy znowu
    zagra); w edytorze przesuwanie uchwytu przycinania przy rysunku na całą długość nie pokazuje już błędu „cannot be greater than”
    (to samo zabezpieczenie we wszystkich miejscach liczących zakres: ścieżki rysunków i zbliżeń, kadrowanie, zaznaczanie obszaru).
+   2.2.2: po wybraniu okna zmaksymalizowanego (albo blisko góry ekranu) pasek „Obszar | Okno | Lista okien” nie zakrywa już
+   przycisku „Nagraj” – „Nagraj” stoi pod nim (w 2.2.1 wystarczy Enter). Pasek nagrywania i pasek nagrywania samego dźwięku
+   nie nachodzą na siebie, gdy działają naraz.
 4. **Stop** (albo znowu Ctrl+Shift+R). 🗑 odrzuca nagranie.
 5. W edytorze przesuń żółte uchwyty (początek / koniec), Spacja = odtwórz, I / O = początek / koniec w miejscu odtwarzania.
    Nad osią widać **długość po przycięciu** (i po przyspieszeniu) oraz ile kb/s wypadnie na obraz przy wybranym limicie.
