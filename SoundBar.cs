@@ -15,6 +15,8 @@ public sealed class SoundBar : Window
 {
     /// <summary>Tylko testy: pasek poza ekranem.</summary>
     internal static bool TestOffscreen;
+    /// <summary>Do testów: zmyślony monitor (poza ekranem) zamiast tego pod kursorem.</summary>
+    internal static MonitorInfo? TestMonitor;
 
     private readonly TextBlock _time;
     private readonly Ellipse _dot;
@@ -35,7 +37,7 @@ public sealed class SoundBar : Window
         _elapsed = elapsed;
         var all = MonitorInfo.GetAll();
         var p = System.Windows.Forms.Cursor.Position;
-        _monitor = all.FirstOrDefault(m => p.X >= m.Left && p.X < m.Right && p.Y >= m.Top && p.Y < m.Bottom) ?? all.First();
+        _monitor = TestMonitor ?? all.FirstOrDefault(m => p.X >= m.Left && p.X < m.Right && p.Y >= m.Top && p.Y < m.Bottom) ?? all.First();
 
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -90,6 +92,7 @@ public sealed class SoundBar : Window
         };
         MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is Border or StackPanel or TextBlock) try { DragMove(); } catch { } };
         Loaded += (_, _) => Place();
+        OwnBars.Track(this);
         _timer.Tick += (_, _) => UpdateTime();
         _timer.Start();
         UpdateTime();
@@ -105,6 +108,10 @@ public sealed class SoundBar : Window
         int w = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
         int x = (_monitor.WorkLeft + _monitor.WorkRight - w) / 2;
         int y = _monitor.WorkTop + (int)Math.Round(12 * dpi.DpiScaleY);
+        // 2.2.2: nie na pasku nagrywania obrazu (oba mogą działać naraz)
+        int h = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
+        var work = new Rect(new Point(_monitor.WorkLeft, _monitor.WorkTop), new Point(_monitor.WorkRight, _monitor.WorkBottom));
+        if (OwnBars.Avoid(new Point(x, y), new Size(w, h), work, OwnBars.Taken(this), Math.Round(8 * dpi.DpiScaleY)) is { } q) { x = (int)q.X; y = (int)q.Y; }
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 

@@ -119,6 +119,13 @@ public static class RegionSelector
     internal static void TestConfirm() => _active?.FirstOrDefault(w => w.HoldsPicked)?.TestConfirm();
     internal static (Rect Sel, string Label, bool BarVisible)? TestWindowView() =>
         _active?.Select(w => w.TestWindowView()).FirstOrDefault(v => v != null);
+    /// <summary>Do testów: zachowanie 2.2.1 (pasek „Nagraj” bez omijania paska wyboru).</summary>
+    internal static bool TestOldLayout;
+    /// <summary>Do testów: widoczne elementy na nakładkach (nazwa, prostokąt w pikselach ekranu, punkt trafienia przycisku Nagraj).</summary>
+    internal static List<(string Name, Rect Screen)> TestOwnRects() => _active?.SelectMany(w => w.TestOwnRects()).ToList() ?? new();
+    /// <summary>Do testów: co jest pod środkiem przycisku „Nagraj” i przycisków paska wyboru (true = sam przycisk).</summary>
+    internal static List<(string Name, bool Hit)> TestHits() => _active?.SelectMany(w => w.TestHits()).ToList() ?? new();
+    internal static (double W, double H) TestHintSize() => _active?.FirstOrDefault()?.TestHintSize() ?? (0, 0);
 #endif
 
     private static void ToggleAudio(bool microphone) =>
@@ -146,7 +153,7 @@ public static class RegionSelector
     private enum Zone { None, Inside, N, S, E, W, NE, NW, SE, SW }
     private enum Mode { Idle, Drawing, Editing, Moving, Resizing }
 
-    private sealed class OverlayWindow : Window
+    internal sealed class OverlayWindow : Window
     {
         private const double HandleSize = 9;
         private const double HitTolerance = 7;
@@ -186,6 +193,7 @@ public static class RegionSelector
             // alfa 1 zamiast 0 – inaczej kliknięcia "przelatywałyby" przez okno
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             Cursor = Cursors.Cross;
+            if (TestMonitors != null) ShowActivated = false; // testy: nakładka poza ekranem nie zabiera fokusu
 
             _dim = new Path { Fill = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), IsHitTestVisible = false };
             _selection = new Rectangle
@@ -420,6 +428,39 @@ public static class RegionSelector
 
 #if DEBUG
         internal (Button, Button, Button) TestModeButtons => (_areaBtn, _windowBtn, _listBtn);
+        internal (double, double) TestHintSize() { var h = HintRect(); return h.IsEmpty ? (0, 0) : (h.Width, h.Height); }
+        private Rect ScreenOf(FrameworkElement e) =>
+            new(e.PointToScreen(new Point(0, 0)), e.PointToScreen(new Point(e.ActualWidth, e.ActualHeight)));
+        internal List<(string, Rect)> TestOwnRects()
+        {
+            UpdateLayout();
+            var l = new List<(string, Rect)>();
+            foreach (var (n, e) in new (string, FrameworkElement)[] { ("pasek wyboru", _hint), ("pasek Nagraj", _bar), ("napis z nazwą", _sizeLabel) })
+                if (e.IsVisible && e.ActualWidth > 0) l.Add((n + " @" + _monitor.DeviceName, ScreenOf(e)));
+            return l;
+        }
+        internal List<(string, bool)> TestHits()
+        {
+            UpdateLayout();
+            var l = new List<(string, bool)>();
+            foreach (var (n, b) in new (string, FrameworkElement?)[] { ("Nagraj", _recordBtn), ("Obszar", _areaBtn), ("Okno", _windowBtn), ("Lista okien", _listBtn),
+                         ("dźwięk", _sysAudioBtn), ("mikrofon", _micBtn) })
+            {
+                if (b == null || !b.IsVisible || b.ActualWidth <= 0) continue;
+                // środek i rogi (3 px do środka) – cały przycisk ma być klikalny
+                bool all = true;
+                foreach (var (fx, fy) in new[] { (0.5, 0.5), (0, 0), (1, 0), (0, 1), (1, 1) })
+                {
+                    var pt = b.TranslatePoint(new Point(Math.Clamp(b.ActualWidth * fx, 3, b.ActualWidth - 3), Math.Clamp(b.ActualHeight * fy, 3, b.ActualHeight - 3)), this);
+                    var hit = InputHitTest(pt) as DependencyObject;
+                    bool inside = false;
+                    for (var d = hit; d != null; d = VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d)) if (d == b) { inside = true; break; }
+                    all &= inside;
+                }
+                l.Add((n + " @" + _monitor.DeviceName, all));
+            }
+            return l;
+        }
         internal void TestConfirm() => ConfirmWindow();
         /// <summary>Do testów: menu „Lista okien” bez otwierania (pozycje jak po kliknięciu).</summary>
         internal ContextMenu TestWindowList() => BuildWindowList();
@@ -456,6 +497,7 @@ public static class RegionSelector
             content.Children.Add(new TextBlock { Text = "  Enter", Foreground = new SolidColorBrush(Color.FromRgb(0xC5, 0xCA, 0xFF)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
             record.Content = content;
             record.Click += (_, _) => Confirm();
+            _recordBtn = record;
 
             var cancel = new Button
             {
@@ -497,6 +539,7 @@ public static class RegionSelector
         }
 
         private BarToggle? _sysAudioBtn, _micBtn, _cursorBtn, _clicksBtn, _keysBtn;
+        private Button? _recordBtn;
 
         private static BarToggle MakeToggle(Action onClick)
         {
@@ -759,6 +802,7 @@ public static class RegionSelector
             var full = new RectangleGeometry(new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1)));
             foreach (var h in _handles.Values) h.Visibility = Visibility.Collapsed;
             _hint.Visibility = Visibility.Visible;
+            PlaceHint();
             var w = _picked ?? _hover;
             if (w == null)
             {
@@ -796,19 +840,99 @@ public static class RegionSelector
                     new Point((_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY),
                     new Point((_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkBottom - _monitor.Top) / dpi.DpiScaleY));
                 var clipped = Rect.Intersect(r, work);
-                var pos = BarPosition(clipped.IsEmpty ? r : clipped, _bar.DesiredSize, work);
-                Canvas.SetLeft(_bar, pos.X); Canvas.SetTop(_bar, pos.Y);
-                // napis z nazwą okna nie może chować się pod paskiem
+                var sel = clipped.IsEmpty ? r : clipped;
                 _sizeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                var bar = new Rect(pos, _bar.DesiredSize);
-                var label = new Rect(labelPos, _sizeLabel.DesiredSize);
-                if (bar.IntersectsWith(label))
+                Point pos;
+#if DEBUG
+                if (TestOldLayout)
                 {
-                    label.Y = Math.Max(0, r.Y) + 6;
-                    if (bar.IntersectsWith(label)) label.Y = bar.Bottom + 4;
-                    Canvas.SetTop(_sizeLabel, label.Y);
+                    // zachowanie 2.2.1 (do testu, który ma na nim paść)
+                    pos = BarPosition(sel, _bar.DesiredSize, work);
+                    var obar = new Rect(pos, _bar.DesiredSize);
+                    var olabel = new Rect(labelPos, _sizeLabel.DesiredSize);
+                    if (obar.IntersectsWith(olabel))
+                    {
+                        olabel.Y = Math.Max(0, r.Y) + 6;
+                        if (obar.IntersectsWith(olabel)) olabel.Y = obar.Bottom + 4;
+                        Canvas.SetTop(_sizeLabel, olabel.Y);
+                    }
+                    Canvas.SetLeft(_bar, pos.X); Canvas.SetTop(_bar, pos.Y);
+                    return;
                 }
+#endif
+                // 2.2.2: pasek wyboru (Obszar | Okno | Lista okien) zostaje u góry – do zmiany wyboru – więc „Nagraj” go omija
+                // (do 2.2.1 przy oknie zmaksymalizowanym / blisko góry ekranu „Nagraj” leżał pod nim, zakryty w 2/3)
+                var hint = HintRect();
+                var lay = LayoutPicked(sel, r, _bar.DesiredSize, _sizeLabel.DesiredSize, labelPos, work, hint, OthersLocal());
+                if (lay.HideHint) _hint.Visibility = Visibility.Collapsed;
+                Canvas.SetLeft(_bar, lay.Bar.X); Canvas.SetTop(_bar, lay.Bar.Y);
+                Canvas.SetTop(_sizeLabel, lay.LabelY);
             }
+        }
+
+        /// <summary>2.2.2: pasek wyboru pod innymi naszymi paskami u góry (np. nagrywanie samego dźwięku), a nie na nich.</summary>
+        private void PlaceHint()
+        {
+#if DEBUG
+            if (TestOldLayout) return;
+#endif
+            if (_hint.Visibility != Visibility.Visible) return;
+            _hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var m = _hint.Margin;
+            var size = new Size(_hint.DesiredSize.Width - m.Left - m.Right, _hint.DesiredSize.Height - m.Top - m.Bottom);
+            double top = 24;
+            var others = OthersLocal();
+            for (int i = 0; i < 4; i++)
+            {
+                var r = HintRect(size, ActualWidth, top);
+                var hit = others.Where(o => OwnBars.Clear(r, new[] { o }, 8) == false).ToList();
+                if (hit.Count == 0) break;
+                top = Math.Round(hit.Max(o => o.Bottom) + 8);
+            }
+            if (Math.Abs(m.Top - top) > 0.5) _hint.Margin = new Thickness(m.Left, top, m.Right, m.Bottom);
+        }
+
+        /// <summary>Pasek wyboru trybu w DIP tej nakładki (Empty, gdy ukryty) – liczony tak, jak go ułoży siatka (środek, 24 od góry).</summary>
+        private Rect HintRect()
+        {
+            if (_hint.Visibility != Visibility.Visible) return Rect.Empty;
+            _hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var m = _hint.Margin;
+            return HintRect(new Size(_hint.DesiredSize.Width - m.Left - m.Right, _hint.DesiredSize.Height - m.Top - m.Bottom), ActualWidth, m.Top);
+        }
+
+        internal static Rect HintRect(Size hint, double viewWidth, double top = 24) =>
+            new(Math.Round((viewWidth - hint.Width) / 2), top, hint.Width, hint.Height);
+
+        /// <summary>Inne nasze paski (np. nagrywanie samego dźwięku) w DIP tej nakładki.</summary>
+        private List<Rect> OthersLocal()
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return OwnBars.Taken().Select(t => new Rect((t.X - _monitor.Left) / dpi.DpiScaleX, (t.Y - _monitor.Top) / dpi.DpiScaleY,
+                t.Width / dpi.DpiScaleX, t.Height / dpi.DpiScaleY)).Where(t => t.IntersectsWith(new Rect(0, 0, ActualWidth, ActualHeight))).ToList();
+        }
+
+        /// <summary>
+        /// 2.2.2: układ po wyborze okna (DIP nakładki): pasek „Nagraj” nie nachodzi na pasek wyboru ani na inne nasze paski;
+        /// gdy nie ma na to miejsca – pasek wyboru znika (zmiana wyboru dalej: klik w inne okno, W, Esc). Napis z nazwą okna – obok obu.
+        /// </summary>
+        internal static (Point Bar, double LabelY, bool HideHint) LayoutPicked(Rect sel, Rect win, Size bar, Size label, Point labelPos,
+            Rect work, Rect hint, IReadOnlyCollection<Rect> others)
+        {
+            const double gap = 8;
+            var p0 = BarPosition(sel, bar, work);
+            var taken = new List<Rect>(others);
+            if (!hint.IsEmpty) taken.Add(hint);
+            bool hide = false;
+            var p = OwnBars.Avoid(p0, bar, work, taken, gap);
+            if (p == null && !hint.IsEmpty) { hide = true; taken.Remove(hint); p = OwnBars.Avoid(p0, bar, work, taken, gap); }
+            var pos = p ?? p0;
+            var barRect = new Rect(pos, bar);
+            var avoid = new List<Rect>(taken) { barRect };
+            double ly = labelPos.Y;
+            foreach (var y in new[] { labelPos.Y, Math.Max(0, win.Y) + 6, barRect.Bottom + 4, hide || hint.IsEmpty ? barRect.Bottom + 4 : hint.Bottom + 4, barRect.Top - 4 - label.Height })
+                if (OwnBars.Clear(new Rect(new Point(labelPos.X, y), label), avoid, 4)) { ly = y; break; }
+            return (pos, ly, hide);
         }
 
         private void RefreshArea()
@@ -826,6 +950,7 @@ public static class RegionSelector
                 _bar.Visibility = Visibility.Collapsed;
                 foreach (var h in _handles.Values) h.Visibility = Visibility.Collapsed;
                 _hint.Visibility = Visibility.Visible;
+                PlaceHint();
                 return;
             }
 
@@ -869,6 +994,10 @@ public static class RegionSelector
                     new Point((_monitor.WorkLeft - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkTop - _monitor.Top) / dpi.DpiScaleY),
                     new Point((_monitor.WorkRight - _monitor.Left) / dpi.DpiScaleX, (_monitor.WorkBottom - _monitor.Top) / dpi.DpiScaleY));
                 var pos = BarPosition(r, _bar.DesiredSize, work);
+#if DEBUG
+                if (!TestOldLayout)
+#endif
+                pos = OwnBars.Avoid(pos, _bar.DesiredSize, work, OthersLocal(), 8) ?? pos; // 2.2.2: np. pasek nagrywania samego dźwięku
                 Canvas.SetLeft(_bar, pos.X);
                 Canvas.SetTop(_bar, pos.Y);
                 // napis z rozmiarem nie może chować się pod paskiem

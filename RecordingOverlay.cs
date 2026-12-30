@@ -160,6 +160,11 @@ public sealed class RecordingToolbar : Window
         SourceInitialized += (_, _) => Native.ExcludeFromCapture(new WindowInteropHelper(this).Handle);
         Loaded += (_, _) => Place();
         SizeChanged += (_, _) => Place(); // szerokość zmienia się (Start → odliczanie → nagrywanie) – zostaje na środku
+        // 2.2.2: nie nachodzi na pasek nagrywania samego dźwięku (oba mogą działać naraz)
+        OwnBars.Track(this);
+        Action other = () => { if (IsVisible) Place(); };
+        OwnBars.Changed += other;
+        Closed += (_, _) => OwnBars.Changed -= other;
         _timer.Tick += (_, _) =>
         {
             UpdateTime();
@@ -215,6 +220,8 @@ public sealed class RecordingToolbar : Window
         var m = _region.Monitor;
         var pos = RegionSelector.BarPosition(new Rect(_region.X, _region.Y, _region.Width, _region.Height), new Size(w, h),
             new Rect(new Point(m.WorkLeft, m.WorkTop), new Point(m.WorkRight, m.WorkBottom)), Math.Round(12 * dpi.DpiScaleY));
+        pos = OwnBars.Avoid(pos, new Size(w, h), new Rect(new Point(m.WorkLeft, m.WorkTop), new Point(m.WorkRight, m.WorkBottom)),
+            OwnBars.Taken(this), Math.Round(8 * dpi.DpiScaleY)) ?? pos;
         int x = (int)pos.X, y = (int)pos.Y;
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
